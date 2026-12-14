@@ -119,6 +119,9 @@ var _shop_items_container: VBoxContainer
 var _shop_npc: Npc = null
 var _shop_tab_buttons: Dictionary = {}
 var _shop_active_kind: String = "weapon"
+var _shop_title_label: Label
+var _shop_mode: String = "buy"  # "buy" ou "sell"
+var _shop_mode_buttons: Dictionary = {}
 
 func _ready() -> void:
 	WorldManager.ensure_party_initialized()
@@ -140,6 +143,8 @@ func _setup_npcs() -> void:
 		npc.npc_name = npc_data.get("name", "PNJ")
 		npc.dialogue_lines = npc_data.get("dialogue", [])
 		npc.sprite_template = npc_data.get("sprite_template", "")
+		npc.shop_kinds = npc_data.get("shop_kinds", npc.shop_kinds)
+		npc.shop_title = npc_data.get("shop_title", npc.shop_title)
 		npc.position = npc_data.get("position", Vector2.ZERO)
 		add_child(npc)
 		_npcs.append(npc)
@@ -157,22 +162,28 @@ func _roll_merchant_stock(npc: Npc) -> void:
 	var settlement_type = zone_data.get("settlement_type", "bourgade")
 	var stock: Array = []
 
-	for raw in ShopGenerator.roll_stock(WeaponCatalog.get_all(), settlement_type):
-		stock.append({"kind": "weapon", "resource": ShopGenerator.build_weapon_from_data(raw)})
+	# Seules les catégories de ce marchand (npc.shop_kinds) sont tirées.
+	if npc.shop_kinds.has("weapon"):
+		for raw in ShopGenerator.roll_stock(WeaponCatalog.get_all(), settlement_type):
+			stock.append({"kind": "weapon", "resource": ShopGenerator.build_weapon_from_data(raw)})
 
-	for raw in ShopGenerator.roll_stock(ArmorCatalog.get_all(), settlement_type):
-		stock.append({"kind": "armor", "resource": ShopGenerator.build_armor_from_data(raw)})
+	if npc.shop_kinds.has("armor"):
+		for raw in ShopGenerator.roll_stock(ArmorCatalog.get_all(), settlement_type):
+			stock.append({"kind": "armor", "resource": ShopGenerator.build_armor_from_data(raw)})
 
-	for raw in ShopGenerator.roll_stock(AccessoryCatalog.get_all(), settlement_type):
-		stock.append({"kind": "accessory", "resource": ShopGenerator.build_accessory_from_data(raw)})
+	if npc.shop_kinds.has("accessory"):
+		for raw in ShopGenerator.roll_stock(AccessoryCatalog.get_all(), settlement_type):
+			stock.append({"kind": "accessory", "resource": ShopGenerator.build_accessory_from_data(raw)})
 
-	for raw in ShopGenerator.roll_stock(PotionCatalog.get_all(), settlement_type):
-		var potion = ShopGenerator.build_potion_from_data(raw)
-		if potion != null:  # null = potion à buff temporaire, pas encore supportée.
-			stock.append({"kind": "potion", "resource": potion})
+	if npc.shop_kinds.has("potion"):
+		for raw in ShopGenerator.roll_stock(PotionCatalog.get_all(), settlement_type):
+			var potion = ShopGenerator.build_potion_from_data(raw)
+			if potion != null:  # null = potion à buff temporaire, pas encore supportée.
+				stock.append({"kind": "potion", "resource": potion})
 
-	for raw in ShopGenerator.roll_stock(ArrowCatalog.get_all(), settlement_type):
-		stock.append({"kind": "arrow", "resource": ShopGenerator.build_arrow_from_data(raw)})
+	if npc.shop_kinds.has("arrow"):
+		for raw in ShopGenerator.roll_stock(ArrowCatalog.get_all(), settlement_type):
+			stock.append({"kind": "arrow", "resource": ShopGenerator.build_arrow_from_data(raw)})
 
 	npc.shop_stock = stock
 
@@ -814,6 +825,9 @@ func _is_blocked(pos: Vector2) -> bool:
 	for building in zone_data.get("buildings", []):
 		if building["rect"].has_point(pos):
 			return true
+	for prop in zone_data.get("props", []):
+		if prop.get("solid", true) and prop["rect"].has_point(pos):
+			return true
 	return false
 
 # Renvoie true si une transition de zone a été déclenchée (la scène va
@@ -1006,10 +1020,10 @@ func _build_shop_panel(canvas: CanvasLayer) -> void:
 	var header_row = HBoxContainer.new()
 	vbox.add_child(header_row)
 
-	var title = Label.new()
-	title.text = "Boutique"
-	title.add_theme_font_size_override("font_size", 18)
-	header_row.add_child(title)
+	_shop_title_label = Label.new()
+	_shop_title_label.text = "Boutique"
+	_shop_title_label.add_theme_font_size_override("font_size", 18)
+	header_row.add_child(_shop_title_label)
 
 	var header_spacer = Control.new()
 	header_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1019,6 +1033,23 @@ func _build_shop_panel(canvas: CanvasLayer) -> void:
 	_shop_gold_label.add_theme_font_size_override("font_size", 15)
 	_shop_gold_label.modulate = Color(0.95, 0.8, 0.3)
 	header_row.add_child(_shop_gold_label)
+
+	# Bascule Acheter / Vendre.
+	var mode_row = HBoxContainer.new()
+	mode_row.add_theme_constant_override("separation", 6)
+	vbox.add_child(mode_row)
+
+	var mode_group = ButtonGroup.new()
+	for mode in ["buy", "sell"]:
+		var mode_button = Button.new()
+		mode_button.text = "Acheter" if mode == "buy" else "Vendre"
+		mode_button.toggle_mode = true
+		mode_button.button_group = mode_group
+		mode_button.custom_minimum_size = Vector2(100, 32)
+		mode_button.button_pressed = (mode == _shop_mode)
+		mode_button.pressed.connect(func(): _switch_shop_mode(mode))
+		mode_row.add_child(mode_button)
+		_shop_mode_buttons[mode] = mode_button
 
 	# Onglets de catégorie (façon Hôtel de Ventes) : une icône par
 	# rayon, cliquer filtre la liste sans ouvrir de nouveau panneau.
@@ -1060,9 +1091,17 @@ func _build_shop_panel(canvas: CanvasLayer) -> void:
 
 func _open_shop(npc: Npc) -> void:
 	_shop_npc = npc
-	_shop_active_kind = "weapon"
-	if _shop_tab_buttons.has("weapon"):
-		_shop_tab_buttons["weapon"].button_pressed = true
+	_shop_title_label.text = npc.shop_title
+
+	# Seuls les onglets des catégories de ce marchand sont affichés.
+	for kind in SHOP_KIND_ORDER:
+		_shop_tab_buttons[kind].visible = npc.shop_kinds.has(kind)
+	_shop_active_kind = npc.shop_kinds[0] if not npc.shop_kinds.is_empty() else "weapon"
+	if _shop_tab_buttons.has(_shop_active_kind):
+		_shop_tab_buttons[_shop_active_kind].button_pressed = true
+
+	_shop_mode = "buy"
+	_shop_mode_buttons["buy"].button_pressed = true
 	_shop_panel.visible = true
 	_refresh_shop_panel()
 
@@ -1076,6 +1115,10 @@ func _switch_shop_tab(kind: String) -> void:
 	_shop_active_kind = kind
 	_refresh_shop_panel()
 
+func _switch_shop_mode(mode: String) -> void:
+	_shop_mode = mode
+	_refresh_shop_panel()
+
 func _refresh_shop_panel() -> void:
 	for child in _shop_items_container.get_children():
 		child.queue_free()
@@ -1083,6 +1126,10 @@ func _refresh_shop_panel() -> void:
 	_shop_gold_label.text = "%d Or" % WorldManager.party_gold
 
 	if _shop_npc == null:
+		return
+
+	if _shop_mode == "sell":
+		_refresh_sell_list()
 		return
 
 	var entries = _shop_npc.shop_stock.filter(func(e): return e["kind"] == _shop_active_kind)
@@ -1157,6 +1204,116 @@ func _buy_shop_entry(entry: Dictionary) -> void:
 	_refresh_shop_panel()
 	_refresh_panel_content()  # Pour que l'onglet Inventaire se mette à jour s'il est affiché.
 
+# ---------- Vente au marchand ----------
+
+# Objets du joueur de la catégorie donnée (même ordre que dans l'inventaire).
+func _inventory_of_kind(kind: String) -> Array:
+	match kind:
+		"weapon":
+			return WorldManager.party_weapons
+		"armor":
+			return WorldManager.party_armors
+		"accessory":
+			return WorldManager.party_accessories
+		"potion":
+			return WorldManager.party_potions
+		"arrow":
+			return WorldManager.party_arrows
+	return []
+
+# Prix de rachat : la moitié du prix d'achat (arrondi à l'inférieur).
+# Un objet sans prix (équipement de départ...) ne se vend pas.
+func _sell_price(item) -> int:
+	return int(item.price / 2.0)
+
+func _refresh_sell_list() -> void:
+	var items: Array = _inventory_of_kind(_shop_active_kind)
+
+	if items.is_empty():
+		var empty_label = Label.new()
+		empty_label.text = "Tu n'as rien à vendre dans cette catégorie."
+		empty_label.modulate = Color(0.7, 0.7, 0.7)
+		_shop_items_container.add_child(empty_label)
+		return
+
+	for i in range(items.size()):
+		var item = items[i]
+		var row_panel = PanelContainer.new()
+		var row_style = StyleBoxFlat.new()
+		row_style.bg_color = Color(1, 1, 1, 0.04) if i % 2 == 0 else Color(0, 0, 0, 0)
+		row_style.set_content_margin_all(6)
+		row_panel.add_theme_stylebox_override("panel", row_style)
+		_shop_items_container.add_child(row_panel)
+
+		var row = HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		row_panel.add_child(row)
+
+		var label = Label.new()
+		label.text = item.get_display_text()
+		if _is_item_equipped(_shop_active_kind, item):
+			label.text += "  [équipé]"
+		label.custom_minimum_size = Vector2(330, 0)
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD
+		row.add_child(label)
+
+		var spacer = Control.new()
+		spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(spacer)
+
+		var price = _sell_price(item)
+		var sell_button = Button.new()
+		sell_button.text = "+%d Or" % price if price > 0 else "—"
+		sell_button.custom_minimum_size = Vector2(80, 32)
+		sell_button.disabled = price <= 0
+		if price <= 0:
+			sell_button.tooltip_text = "Cet objet n'a pas de valeur marchande."
+		var captured_kind = _shop_active_kind
+		sell_button.pressed.connect(func(): _sell_inventory_item(captured_kind, item))
+		row.add_child(sell_button)
+
+func _is_item_equipped(kind: String, item) -> bool:
+	match kind:
+		"weapon":
+			return item == WorldManager.party_equipped_weapon
+		"armor":
+			return item == WorldManager.party_equipped_armor
+		"accessory":
+			return WorldManager.party_equipped_accessories.has(item)
+	return false
+
+# Vend un objet : le retire de l'inventaire (et le déséquipe au besoin,
+# avec recalcul des bonus PV/EA) puis verse le prix de rachat.
+func _sell_inventory_item(kind: String, item) -> void:
+	var price = _sell_price(item)
+	if price <= 0:
+		return
+
+	match kind:
+		"weapon":
+			WorldManager.party_weapons.erase(item)
+			if WorldManager.party_equipped_weapon == item:
+				WorldManager.party_equipped_weapon = null
+		"armor":
+			WorldManager.party_armors.erase(item)
+			if WorldManager.party_equipped_armor == item:
+				WorldManager.party_equipped_armor = null
+		"accessory":
+			WorldManager.party_accessories.erase(item)
+			WorldManager.party_equipped_accessories.erase(item)
+		"potion":
+			WorldManager.party_potions.erase(item)
+		"arrow":
+			WorldManager.party_arrows.erase(item)
+		_:
+			return
+
+	WorldManager.add_gold(price)
+	WorldManager.recalculate_party_bonuses()
+	_refresh_status_bar()
+	_refresh_shop_panel()
+	_refresh_panel_content()
+
 func _draw() -> void:
 	var w = zone_data.get("width", 800)
 	var h = zone_data.get("height", 600)
@@ -1176,6 +1333,9 @@ func _draw() -> void:
 
 	for door in zone_data.get("doors", []):
 		_draw_door(door)
+
+	for prop in zone_data.get("props", []):
+		_draw_prop(prop)
 
 	# Marqueurs de sortie : un hexagone, même couleur pour tous, positionné
 	# au milieu de chaque bord qui a une sortie définie.
@@ -1238,6 +1398,17 @@ func _draw_building(building: Dictionary) -> void:
 	# Enseigne (nom du bâtiment).
 	var font = ThemeDB.fallback_font
 	draw_string(font, Vector2(rect.position.x, rect.position.y - 16), building.get("name", ""), HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 16, Color.WHITE)
+
+# Meuble d'intérieur (comptoir, râtelier...) : simple rectangle coloré +
+# étiquette, défini dans la clé "props" de la zone.
+func _draw_prop(prop: Dictionary) -> void:
+	var rect: Rect2 = prop["rect"]
+	draw_rect(rect, prop.get("color", Color(0.4, 0.28, 0.16)))
+	draw_rect(rect, Color.BLACK, false, 2.0)
+	var label: String = prop.get("label", "")
+	if label != "":
+		var font = ThemeDB.fallback_font
+		draw_string(font, rect.position + Vector2(0, rect.size.y * 0.5 + 5), label, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 13, Color(1, 1, 1, 0.9))
 
 # Petite porte en bois posée au pied du bâtiment (ou marqueur de sortie
 # pour une porte d'intérieur).

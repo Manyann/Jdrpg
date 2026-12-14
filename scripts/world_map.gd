@@ -126,6 +126,10 @@ const ZONES: Dictionary = {
 				# selon le type de ville — voir ShopGenerator.roll_stock()
 				# dans zone.gd, _roll_merchant_stock().
 				"is_merchant": true,
+				# Elle ne tient plus que les consommables : l'équipement se
+				# trouve à l'armurerie.
+				"shop_kinds": ["potion", "arrow"],
+				"shop_title": "Boutique de la marchande",
 			},
 		],
 	},
@@ -212,6 +216,25 @@ const ZONES: Dictionary = {
 		"encounter_table": [],
 		"doors": [
 			{"position": Vector2(400, 565), "label": "Sortir", "target": "Village_Armurerie", "spawn": Vector2(590, 402)},
+		],
+		# Meubles : "props" (rect, color, label, solid=true par défaut).
+		"props": [
+			{"rect": Rect2(110, 60, 190, 44), "color": Color(0.35, 0.25, 0.15), "label": "Râtelier d'armes"},
+			{"rect": Rect2(500, 60, 190, 44), "color": Color(0.35, 0.25, 0.15), "label": "Présentoir d'armures"},
+			{"rect": Rect2(300, 250, 200, 30), "color": Color(0.5, 0.35, 0.2), "label": "Comptoir"},
+		],
+		"npcs": [
+			{
+				"name": "Armurier",
+				"position": Vector2(400, 228),
+				"dialogue": [
+					"Bienvenue à l'armurerie !",
+					"Armes, armures, accessoires : j'achète comme je vends. Un objet racheté vaut la moitié de son prix.",
+				],
+				"is_merchant": true,
+				"shop_kinds": ["weapon", "armor", "accessory"],
+				"shop_title": "Armurerie",
+			},
 		],
 	},
 	"Atelier": {

@@ -25,6 +25,14 @@ class_name Npc
 # pas vide, la boutique s'ouvre automatiquement à la fin du dialogue.
 var shop_stock: Array = []
 
+## Catégories que ce marchand vend ET rachète (parmi "weapon", "armor",
+## "accessory", "potion", "arrow"). Détermine son stock (voir
+## zone.gd, _roll_merchant_stock) et les onglets de sa boutique.
+@export var shop_kinds: Array = ["weapon", "armor", "accessory", "potion", "arrow"]
+
+## Titre affiché en haut de sa boutique.
+@export var shop_title: String = "Boutique"
+
 ## Optionnel : nom d'une classe de UnitDatabase (ex: "Barbare") pour
 ## réutiliser son sprite en pose idle statique. Laisse vide pour un
 ## simple marqueur en losange coloré avec le nom au-dessus.
