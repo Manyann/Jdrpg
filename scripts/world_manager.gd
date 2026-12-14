@@ -41,6 +41,11 @@ var party_armors: Array = []
 var party_accessories: Array = []
 var party_arrows: Array = []
 
+# Ingrédients d'alchimie possédés : {id d'ingrédient (voir
+# IngredientCatalog): quantité}. Consommés à la fabrication d'une potion
+# (voir Alchemy, zone.gd).
+var party_ingredients: Dictionary = {}
+
 # Équipement actuellement porté. Une seule arme et une seule armure à
 # la fois, mais plusieurs accessoires possibles simultanément.
 var party_equipped_weapon: Weapon = null
@@ -118,6 +123,31 @@ func add_experience(amount: int) -> void:
 
 func add_gold(amount: int) -> void:
 	party_gold += amount
+
+func add_ingredient(id: String, amount: int = 1) -> void:
+	party_ingredients[id] = party_ingredients.get(id, 0) + amount
+
+func get_ingredient_count(id: String) -> int:
+	return party_ingredients.get(id, 0)
+
+# Vrai si tous les ingrédients de la recette (voir Alchemy.recipe_for) sont
+# disponibles en quantité suffisante.
+func has_ingredients(recipe: Dictionary) -> bool:
+	for id in recipe.keys():
+		if get_ingredient_count(id) < recipe[id]:
+			return false
+	return true
+
+# Consomme les ingrédients d'une recette. Renvoie false (sans rien retirer)
+# s'il en manque.
+func consume_ingredients(recipe: Dictionary) -> bool:
+	if not has_ingredients(recipe):
+		return false
+	for id in recipe.keys():
+		party_ingredients[id] -= recipe[id]
+		if party_ingredients[id] <= 0:
+			party_ingredients.erase(id)
+	return true
 
 # Dépense de l'or si possible. Renvoie false (et ne change rien) si le
 # joueur n'a pas assez d'or — à toujours vérifier avant un achat.

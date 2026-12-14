@@ -250,6 +250,23 @@ const ZONES: Dictionary = {
 		"doors": [
 			{"position": Vector2(400, 565), "label": "Sortir", "target": "Village_Atelier", "spawn": Vector2(230, 362)},
 		],
+		"props": [
+			{"rect": Rect2(100, 60, 170, 44), "color": Color(0.3, 0.22, 0.14), "label": "Étagère de fioles"},
+			{"rect": Rect2(530, 60, 170, 44), "color": Color(0.3, 0.22, 0.14), "label": "Herbier"},
+			{"rect": Rect2(150, 270, 90, 90), "color": Color(0.25, 0.3, 0.35), "label": "Chaudron"},
+			{"rect": Rect2(300, 250, 200, 30), "color": Color(0.5, 0.35, 0.2), "label": "Paillasse"},
+		],
+		"npcs": [
+			{
+				"name": "Alchimiste",
+				"position": Vector2(400, 228),
+				"dialogue": [
+					"Bienvenue dans mon atelier !",
+					"Apporte-moi des herbes et des cristaux, je t'en ferai de bonnes potions. Je vends aussi les ingrédients.",
+				],
+				"service": "craft",
+			},
+		],
 	},
 	"Caserne": {
 		"display_name": "Caserne",

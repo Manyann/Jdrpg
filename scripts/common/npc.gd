@@ -30,6 +30,11 @@ var shop_stock: Array = []
 ## zone.gd, _roll_merchant_stock) et les onglets de sa boutique.
 @export var shop_kinds: Array = ["weapon", "armor", "accessory", "potion", "arrow"]
 
+## Service rendu par ce PNJ en plus (ou à la place) d'une boutique :
+## "" (aucun) ou "craft" (atelier d'alchimie : voir zone.gd,
+## _open_craft). Ouvert à la fin du dialogue, comme une boutique.
+@export var service: String = ""
+
 ## Titre affiché en haut de sa boutique.
 @export var shop_title: String = "Boutique"
 

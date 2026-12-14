@@ -119,6 +119,13 @@ var _shop_items_container: VBoxContainer
 var _shop_npc: Npc = null
 var _shop_tab_buttons: Dictionary = {}
 var _shop_active_kind: String = "weapon"
+# --- Panneau d'atelier d'alchimie ---
+var _craft_panel: PanelContainer
+var _craft_gold_label: Label
+var _craft_items_container: VBoxContainer
+var _craft_tab: String = "recipes"  # "recipes" ou "ingredients"
+var _craft_tab_buttons: Dictionary = {}
+
 var _shop_title_label: Label
 var _shop_mode: String = "buy"  # "buy" ou "sell"
 var _shop_mode_buttons: Dictionary = {}
@@ -145,6 +152,7 @@ func _setup_npcs() -> void:
 		npc.sprite_template = npc_data.get("sprite_template", "")
 		npc.shop_kinds = npc_data.get("shop_kinds", npc.shop_kinds)
 		npc.shop_title = npc_data.get("shop_title", npc.shop_title)
+		npc.service = npc_data.get("service", "")
 		npc.position = npc_data.get("position", Vector2.ZERO)
 		add_child(npc)
 		_npcs.append(npc)
@@ -394,6 +402,7 @@ func _build_ui() -> void:
 	_build_status_bar(canvas)
 	_build_inventory_panel(canvas)
 	_build_shop_panel(canvas)
+	_build_craft_panel(canvas)
 
 # Barre de statut fixe en bas de l'écran (façon Dofus) : nom, PV, EA,
 # bouton Inventaire. Reste affichée en permanence pendant l'exploration.
@@ -561,6 +570,7 @@ func _populate_inventory_tab() -> void:
 		or not WorldManager.party_weapons.is_empty()
 		or not WorldManager.party_armors.is_empty()
 		or not WorldManager.party_accessories.is_empty()
+		or not WorldManager.party_ingredients.is_empty()
 	)
 
 	if not has_any:
@@ -590,6 +600,14 @@ func _populate_inventory_tab() -> void:
 			# le double-clic (détecté via gui_input) consomme l'objet.
 			slot.gui_input.connect(func(event): _on_item_slot_input(event, potion))
 			potions_row.add_child(slot)
+
+	if not WorldManager.party_ingredients.is_empty():
+		_add_equip_section_label("Ingrédients :")
+		for id in WorldManager.party_ingredients.keys():
+			var ingredient_label = Label.new()
+			ingredient_label.text = "%s x%d" % [IngredientCatalog.name_of(id), WorldManager.party_ingredients[id]]
+			ingredient_label.add_theme_font_size_override("font_size", 13)
+			_panel_content_container.add_child(ingredient_label)
 
 	if not WorldManager.party_weapons.is_empty():
 		_add_equip_section_label("Armes (clic pour équiper) :")
@@ -717,11 +735,13 @@ func _unhandled_input(event: InputEvent) -> void:
 			_advance_dialogue()
 		elif _shop_panel.visible:
 			_close_shop()
+		elif _craft_panel.visible:
+			_close_craft()
 		elif _nearby_npc != null:
 			if not _nearby_npc.dialogue_lines.is_empty():
 				_start_dialogue(_nearby_npc)
-			elif not _nearby_npc.shop_stock.is_empty():
-				_open_shop(_nearby_npc)
+			else:
+				_open_npc_service(_nearby_npc)
 		elif not _nearby_door.is_empty():
 			_use_door(_nearby_door)
 		return
@@ -738,8 +758,8 @@ func _unhandled_input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	_update_nearby_npc()
 
-	if _in_dialogue or _shop_panel.visible:
-		return  # On ne bouge pas pendant un dialogue/boutique.
+	if _in_dialogue or _shop_panel.visible or _craft_panel.visible:
+		return  # On ne bouge pas pendant un dialogue/boutique/atelier.
 
 	var movement = Vector2.ZERO
 
@@ -963,10 +983,10 @@ func _end_dialogue() -> void:
 	_in_dialogue = false
 	_dialogue_popup.visible = false
 
-	# Enchaîne sur la boutique si ce PNJ en a une (ex: la marchande dit
+	# Enchaîne sur la boutique / le service de ce PNJ (ex: la marchande dit
 	# bonjour, puis sa boutique s'ouvre automatiquement).
-	if _dialogue_npc != null and not _dialogue_npc.shop_stock.is_empty():
-		_open_shop(_dialogue_npc)
+	if _dialogue_npc != null:
+		_open_npc_service(_dialogue_npc)
 
 	_dialogue_npc = null
 
@@ -976,6 +996,191 @@ func _refresh_dialogue_display() -> void:
 
 	var is_last = _dialogue_index >= _dialogue_lines.size() - 1
 	_dialogue_hint_label.text = "[E] Fermer" if is_last else "[E] Continuer"
+
+# Ouvre ce que propose le PNJ : sa boutique s'il en a une, sinon son
+# service (atelier d'alchimie...). Ne fait rien pour un simple figurant.
+func _open_npc_service(npc: Npc) -> void:
+	if not npc.shop_stock.is_empty():
+		_open_shop(npc)
+	elif npc.service == "craft":
+		_open_craft()
+
+# ---------- Atelier d'alchimie ----------
+
+func _build_craft_panel(canvas: CanvasLayer) -> void:
+	var center_container = CenterContainer.new()
+	center_container.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center_container.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	canvas.add_child(center_container)
+
+	_craft_panel = PanelContainer.new()
+	var style = StyleBoxFlat.new()
+	style.bg_color = Color(0.06, 0.1, 0.08, 0.96)
+	style.set_corner_radius_all(10)
+	style.set_content_margin_all(18)
+	_craft_panel.add_theme_stylebox_override("panel", style)
+	_craft_panel.custom_minimum_size = Vector2(520, 0)
+	_craft_panel.visible = false
+	center_container.add_child(_craft_panel)
+
+	var vbox = VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 10)
+	_craft_panel.add_child(vbox)
+
+	var header_row = HBoxContainer.new()
+	vbox.add_child(header_row)
+
+	var title = Label.new()
+	title.text = "Atelier d'alchimie"
+	title.add_theme_font_size_override("font_size", 18)
+	header_row.add_child(title)
+
+	var header_spacer = Control.new()
+	header_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header_row.add_child(header_spacer)
+
+	_craft_gold_label = Label.new()
+	_craft_gold_label.add_theme_font_size_override("font_size", 15)
+	_craft_gold_label.modulate = Color(0.95, 0.8, 0.3)
+	header_row.add_child(_craft_gold_label)
+
+	var tabs_row = HBoxContainer.new()
+	tabs_row.add_theme_constant_override("separation", 6)
+	vbox.add_child(tabs_row)
+
+	var tab_group = ButtonGroup.new()
+	for tab in ["recipes", "ingredients"]:
+		var tab_button = Button.new()
+		tab_button.text = "Recettes" if tab == "recipes" else "Ingrédients"
+		tab_button.toggle_mode = true
+		tab_button.button_group = tab_group
+		tab_button.custom_minimum_size = Vector2(110, 34)
+		tab_button.button_pressed = (tab == _craft_tab)
+		tab_button.pressed.connect(func(): _switch_craft_tab(tab))
+		tabs_row.add_child(tab_button)
+		_craft_tab_buttons[tab] = tab_button
+
+	var scroll = ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(0, 340)
+	vbox.add_child(scroll)
+
+	_craft_items_container = VBoxContainer.new()
+	_craft_items_container.add_theme_constant_override("separation", 2)
+	_craft_items_container.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(_craft_items_container)
+
+	var close_button = Button.new()
+	close_button.text = "Fermer [E]"
+	close_button.custom_minimum_size = Vector2(0, 36)
+	close_button.pressed.connect(_close_craft)
+	vbox.add_child(close_button)
+
+func _open_craft() -> void:
+	_craft_tab = "recipes"
+	_craft_tab_buttons["recipes"].button_pressed = true
+	_craft_panel.visible = true
+	_refresh_craft_panel()
+
+func _close_craft() -> void:
+	_craft_panel.visible = false
+
+func _switch_craft_tab(tab: String) -> void:
+	_craft_tab = tab
+	_refresh_craft_panel()
+
+func _refresh_craft_panel() -> void:
+	for child in _craft_items_container.get_children():
+		child.queue_free()
+
+	_craft_gold_label.text = "%d Or" % WorldManager.party_gold
+
+	if _craft_tab == "ingredients":
+		_populate_craft_ingredients()
+	else:
+		_populate_craft_recipes()
+
+# Une ligne de liste : texte à gauche, un ou plusieurs boutons à droite
+# (chaque bouton : {"text", "enabled", "callback", "tooltip"?}). Même style
+# de bande alternée que la boutique.
+func _add_craft_row(index: int, text: String, buttons: Array) -> void:
+	var row_panel = PanelContainer.new()
+	var row_style = StyleBoxFlat.new()
+	row_style.bg_color = Color(1, 1, 1, 0.04) if index % 2 == 0 else Color(0, 0, 0, 0)
+	row_style.set_content_margin_all(6)
+	row_panel.add_theme_stylebox_override("panel", row_style)
+	_craft_items_container.add_child(row_panel)
+
+	var row = HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	row_panel.add_child(row)
+
+	var label = Label.new()
+	label.text = text
+	label.custom_minimum_size = Vector2(250, 0)
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD
+	row.add_child(label)
+
+	for button_data in buttons:
+		var button = Button.new()
+		button.text = button_data["text"]
+		button.custom_minimum_size = Vector2(70, 32)
+		button.disabled = not button_data["enabled"]
+		button.tooltip_text = button_data.get("tooltip", "")
+		button.pressed.connect(button_data["callback"])
+		row.add_child(button)
+
+func _populate_craft_ingredients() -> void:
+	var items = IngredientCatalog.get_all()
+	for i in range(items.size()):
+		var item = items[i]
+		var id: String = item["id"]
+		var price: int = item["price"]
+		var buttons: Array = []
+		for amount in [1, 5, 10]:
+			buttons.append({
+				"text": "x%d  %dOr" % [amount, price * amount],
+				"enabled": WorldManager.party_gold >= price * amount,
+				"callback": func(): _buy_ingredient(id, amount),
+			})
+		_add_craft_row(i, "%s  (possédé : %d)" % [item["name"], WorldManager.get_ingredient_count(id)], buttons)
+
+func _buy_ingredient(id: String, amount: int = 1) -> void:
+	var price: int = IngredientCatalog.get_data(id).get("price", 0) * amount
+	if not WorldManager.spend_gold(price):
+		return
+	WorldManager.add_ingredient(id, amount)
+	_after_craft_change()
+
+func _populate_craft_recipes() -> void:
+	var recipes = Alchemy.craftable_potions()
+	for i in range(recipes.size()):
+		var entry = recipes[i]
+		var data: Dictionary = entry["data"]
+		var recipe: Dictionary = entry["recipe"]
+		var potion = ShopGenerator.build_potion_from_data(data)
+		if potion == null:
+			continue
+		var can_craft = WorldManager.has_ingredients(recipe)
+		_add_craft_row(i, "%s\n%s" % [potion.get_display_text(), Alchemy.recipe_text(recipe)], [{
+			"text": "Créer",
+			"enabled": can_craft,
+			"callback": func(): _craft_potion(data, recipe),
+			"tooltip": "" if can_craft else "Il te manque des ingrédients (onglet Ingrédients).",
+		}])
+
+# Fabrique une potion : consomme la recette, ajoute la potion à l'inventaire.
+func _craft_potion(data: Dictionary, recipe: Dictionary) -> void:
+	var potion = ShopGenerator.build_potion_from_data(data)
+	if potion == null or not WorldManager.consume_ingredients(recipe):
+		return
+	WorldManager.party_potions.append(potion)
+	_after_craft_change()
+
+func _after_craft_change() -> void:
+	_refresh_status_bar()
+	_refresh_craft_panel()
+	_refresh_panel_content()  # Inventaire (potions / ingrédients) à jour.
 
 # ---------- Boutique (marchand) ----------
 
