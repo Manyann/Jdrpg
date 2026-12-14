@@ -27,6 +27,13 @@ class_name WorldMap
 # - encounter_table : liste de compositions d'ennemis possibles (noms
 #   de classes UnitDatabase) ; une composition est tirée au hasard à
 #   chaque rencontre déclenchée.
+# - display_name : nom affiché en haut à gauche (sinon le nom de la clé).
+# - buildings : bâtiments dessinés dans la zone et infranchissables —
+#   name, rect (Rect2, emprise au sol), color/roof_color, door_position
+#   (Vector2). Si "door_target" est renseigné, la porte mène à cette
+#   réapparaît dehors en ressortant, "door_label" = invite [E]).
+# - interior : true pour une salle fermée (sol uni, pas d'herbe).
+# - doors : portes supplémentaires {position, label, target, spawn}.
 # ============================================================
 
 # - npcs : liste de personnages non-joueurs statiques (voir npc.gd) —
@@ -58,24 +65,53 @@ const ZONES: Dictionary = {
 			["Orc", "Orc", "Orc"],
 		],
 	},
+	# ---------- Le village : 4 zones reliées entre elles ----------
+	#
+	#   Village_Atelier  -- Village_Caserne
+	#         |                  |
+	#      Village    --  Village_Armurerie
+	#         |
+	#       Plaine
+	#
+	# "Village" (l'entrée, côté Plaine) accueille l'Hôtel de ville. Chaque
+	# autre zone porte un bâtiment : Armurerie, Atelier d'alchimie, Caserne.
 	"Village": {
+		"display_name": "Village - Hôtel de ville",
 		"width": 800,
 		"height": 600,
 		"background_color": Color(0.35, 0.32, 0.22),
-		"exits": {"south": "Plaine"},
+		"exits": {"south": "Plaine", "east": "Village_Armurerie", "north": "Village_Atelier"},
 		# Type de ville (voir ShopGenerator.SETTLEMENT_TYPES) : détermine
 		# le handicap appliqué au stock de ses marchands.
 		"settlement_type": "bourgade",
 		"encounter_chance": 0,  # Zone sûre : pas de rencontres.
 		"encounter_table": [],
+		"buildings": [
+			{
+				"name": "Hôtel de ville",
+				"rect": Rect2(90, 60, 260, 150),
+				"color": Color(0.62, 0.58, 0.5),
+				"roof_color": Color(0.3, 0.38, 0.55),
+				# Pas d'intérieur : on s'adresse à l'intendant devant la porte.
+				"door_position": Vector2(220, 210),
+			},
+		],
 		"npcs": [
+			{
+				"name": "Intendant",
+				"position": Vector2(220, 255),
+				"dialogue": [
+					"Bienvenue à l'hôtel de ville, voyageur.",
+					"La mairie s'occupe des affaires courantes du village.",
+				],
+			},
 			{
 				"name": "Vieil Homme",
 				"position": Vector2(400, 300),
 				"dialogue": [
 					"Bienvenue au village, voyageur.",
+					"L'armurerie est à l'est, l'atelier d'alchimie au nord, et la caserne dans le coin nord-est.",
 					"Prends garde en Forêt : les Orcs y rôdent en nombre.",
-					"Reviens me voir si tu as besoin de conseils.",
 				],
 			},
 			{
@@ -91,6 +127,119 @@ const ZONES: Dictionary = {
 				# dans zone.gd, _roll_merchant_stock().
 				"is_merchant": true,
 			},
+		],
+	},
+	"Village_Armurerie": {
+		"display_name": "Village - Quartier de l'armurerie",
+		"width": 800,
+		"height": 600,
+		"background_color": Color(0.35, 0.32, 0.22),
+		"exits": {"west": "Village", "north": "Village_Caserne"},
+		"settlement_type": "bourgade",
+		"encounter_chance": 0,
+		"encounter_table": [],
+		"buildings": [
+			{
+				"name": "Armurerie",
+				"rect": Rect2(480, 200, 220, 140),
+				"color": Color(0.5, 0.45, 0.42),
+				"roof_color": Color(0.45, 0.2, 0.18),
+				"door_position": Vector2(590, 340),
+				"door_label": "Entrer dans l'armurerie",
+				"door_target": "Armurerie",
+				"door_spawn": Vector2(400, 510),
+			},
+		],
+	},
+	"Village_Atelier": {
+		"display_name": "Village - Quartier de l'alchimie",
+		"width": 800,
+		"height": 600,
+		"background_color": Color(0.35, 0.32, 0.22),
+		"exits": {"south": "Village", "east": "Village_Caserne"},
+		"settlement_type": "bourgade",
+		"encounter_chance": 0,
+		"encounter_table": [],
+		"buildings": [
+			{
+				"name": "Atelier d'alchimie",
+				"rect": Rect2(120, 160, 220, 140),
+				"color": Color(0.45, 0.5, 0.42),
+				"roof_color": Color(0.25, 0.45, 0.35),
+				"door_position": Vector2(230, 300),
+				"door_label": "Entrer dans l'atelier",
+				"door_target": "Atelier",
+				"door_spawn": Vector2(400, 510),
+			},
+		],
+	},
+	"Village_Caserne": {
+		"display_name": "Village - Quartier militaire",
+		"width": 800,
+		"height": 600,
+		"background_color": Color(0.35, 0.32, 0.22),
+		"exits": {"west": "Village_Atelier", "south": "Village_Armurerie"},
+		"settlement_type": "bourgade",
+		"encounter_chance": 0,
+		"encounter_table": [],
+		"buildings": [
+			{
+				"name": "Caserne",
+				"rect": Rect2(460, 120, 260, 160),
+				"color": Color(0.48, 0.48, 0.52),
+				"roof_color": Color(0.55, 0.2, 0.2),
+				"door_position": Vector2(590, 280),
+				"door_label": "Entrer dans la caserne",
+				"door_target": "Caserne",
+				"door_spawn": Vector2(400, 510),
+			},
+		],
+	},
+
+	# ---------- Intérieurs (pas de rencontres, pas de sortie par les bords) ----------
+	# "interior": true -> sol uni à la place de l'herbe. "doors" : portes
+	# d'une zone (position, libellé, zone de destination, point d'arrivée).
+	# Les portes des bâtiments extérieurs sont déduites de "buildings".
+	"Armurerie": {
+		"display_name": "Armurerie",
+		"interior": true,
+		"width": 800,
+		"height": 600,
+		"background_color": Color(0.28, 0.22, 0.18),
+		"exits": {},
+		"settlement_type": "bourgade",
+		"encounter_chance": 0,
+		"encounter_table": [],
+		"doors": [
+			{"position": Vector2(400, 565), "label": "Sortir", "target": "Village_Armurerie", "spawn": Vector2(590, 402)},
+		],
+	},
+	"Atelier": {
+		"display_name": "Atelier d'alchimie",
+		"interior": true,
+		"width": 800,
+		"height": 600,
+		"background_color": Color(0.2, 0.26, 0.22),
+		"exits": {},
+		"settlement_type": "bourgade",
+		"encounter_chance": 0,
+		"encounter_table": [],
+		"doors": [
+			{"position": Vector2(400, 565), "label": "Sortir", "target": "Village_Atelier", "spawn": Vector2(230, 362)},
+		],
+	},
+	"Caserne": {
+		"display_name": "Caserne",
+		"interior": true,
+		"width": 800,
+		"height": 600,
+		"background_color": Color(0.24, 0.24, 0.28),
+		"exits": {},
+		"settlement_type": "bourgade",
+		"encounter_chance": 0,
+		"encounter_table": [],
+		"doors": [
+			{"position": Vector2(400, 565), "label": "Sortir", "target": "Village_Caserne", "spawn": Vector2(590, 342)},
 		],
 	},
 }

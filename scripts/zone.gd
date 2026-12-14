@@ -51,6 +51,9 @@ const AVATAR_TEMPLATE := "Barbare"
 ## lui parler).
 const INTERACT_RADIUS := 60.0
 
+## Distance à laquelle une porte devient utilisable ([E] pour entrer/sortir).
+const DOOR_RADIUS := 50.0
+
 # Référence au node TileMapLayer enfant (voir instructions d'installation
 # en haut du fichier). Reste null si absent — le fond coloré uni de
 # _draw() sert alors de solution de repli, rien ne casse.
@@ -63,6 +66,12 @@ var avatar: ExplorerAvatar
 # d'interaction (null si aucun).
 var _npcs: Array = []
 var _nearby_npc: Npc = null
+
+# Portes de la zone (voir _build_doors) : entrées de bâtiments + sorties
+# d'intérieur. Chaque porte : {position, label, target, spawn}. _nearby_door
+# = la porte à portée (dictionnaire vide si aucune).
+var _doors: Array = []
+var _nearby_door: Dictionary = {}
 
 # État du dialogue en cours (voir _start_dialogue/_advance_dialogue).
 var _in_dialogue: bool = false
@@ -114,6 +123,7 @@ var _shop_active_kind: String = "weapon"
 func _ready() -> void:
 	WorldManager.ensure_party_initialized()
 	zone_data = WorldMap.get_zone(WorldManager.current_zone_name)
+	_build_doors()
 	_setup_avatar()
 	_setup_npcs()
 	_build_ui()
@@ -198,6 +208,12 @@ func _setup_avatar() -> void:
 # instructions d'installation en haut du fichier).
 func _generate_terrain() -> void:
 	if _terrain_tilemap == null:
+		return
+
+	# Une salle intérieure n'a pas d'herbe : on cache le sol, _draw() peint
+	# un parquet uni à la place.
+	if zone_data.get("interior", false):
+		_terrain_tilemap.visible = false
 		return
 
 	# Important : un node enfant se dessine normalement PAR-DESSUS le
@@ -319,7 +335,7 @@ func _build_ui() -> void:
 	canvas.add_child(margin)
 
 	_zone_label = Label.new()
-	_zone_label.text = "Zone : %s" % WorldManager.current_zone_name
+	_zone_label.text = "Zone : %s" % zone_data.get("display_name", WorldManager.current_zone_name)
 	_zone_label.add_theme_font_size_override("font_size", 20)
 	margin.add_child(_zone_label)
 
@@ -695,6 +711,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_start_dialogue(_nearby_npc)
 			elif not _nearby_npc.shop_stock.is_empty():
 				_open_shop(_nearby_npc)
+		elif not _nearby_door.is_empty():
+			_use_door(_nearby_door)
 		return
 
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
@@ -793,6 +811,9 @@ func _is_blocked(pos: Vector2) -> bool:
 	for rect in zone_data.get("obstacles", []):
 		if rect.has_point(pos):
 			return true
+	for building in zone_data.get("buildings", []):
+		if building["rect"].has_point(pos):
+			return true
 	return false
 
 # Renvoie true si une transition de zone a été déclenchée (la scène va
@@ -842,6 +863,27 @@ func _travel(target_zone: String, arrival_edge: String) -> void:
 	WorldManager.travel_to_zone(target_zone, spawn)
 	get_tree().reload_current_scene()
 
+# Rassemble les portes de la zone : celles déclarées dans "doors" + celles
+# des bâtiments qui ont un "door_target" (voir world_map.gd).
+func _build_doors() -> void:
+	_doors.clear()
+	for door in zone_data.get("doors", []):
+		_doors.append(door)
+	for building in zone_data.get("buildings", []):
+		if building.has("door_target"):
+			_doors.append({
+				"position": building["door_position"],
+				"label": building.get("door_label", "Entrer"),
+				"target": building["door_target"],
+				"spawn": building.get("door_spawn", Vector2(400, 300)),
+			})
+
+# Franchit une porte : même mécanisme qu'un changement de zone par les
+# bords (WorldManager.travel_to_zone + rechargement de la scène).
+func _use_door(door: Dictionary) -> void:
+	WorldManager.travel_to_zone(door["target"], door["spawn"])
+	get_tree().reload_current_scene()
+
 # Jet de rencontre unique, effectué une seule fois à l'entrée dans la
 # zone (voir _ready()). Rester ou se balader dans la zone n'augmente
 # pas les chances : une seule occurrence possible par entrée de zone.
@@ -869,6 +911,12 @@ func _trigger_encounter() -> void:
 func _update_nearby_npc() -> void:
 	if _in_dialogue:
 		return  # On garde le PNJ en cours de conversation tel quel.
+
+	_nearby_door = {}
+	for door in _doors:
+		if avatar.position.distance_to(door["position"]) <= DOOR_RADIUS:
+			_nearby_door = door
+			break
 
 	var closest: Npc = null
 	var closest_dist := INTERACT_RADIUS
@@ -1116,7 +1164,18 @@ func _draw() -> void:
 	# Contour de la zone (repère visuel des limites) — plus de
 	# remplissage de couleur uni, le TileMapLayer affiche le vrai décor
 	# (sol ET obstacles, voir _apply_obstacle_tiles).
+	if zone_data.get("interior", false):
+		draw_rect(Rect2(0, 0, w, h), zone_data.get("background_color", Color(0.25, 0.2, 0.15)))
+		_draw_interior_planks(w, h)
 	draw_rect(Rect2(0, 0, w, h), Color.BLACK, false, 3.0)
+
+	for building in zone_data.get("buildings", []):
+		_draw_building(building)
+		if building.has("door_position"):
+			_draw_door({"position": building["door_position"]})
+
+	for door in zone_data.get("doors", []):
+		_draw_door(door)
 
 	# Marqueurs de sortie : un hexagone, même couleur pour tous, positionné
 	# au milieu de chaque bord qui a une sortie définie.
@@ -1133,12 +1192,61 @@ func _draw() -> void:
 	if exits.has("west"):
 		_draw_hex_marker(Vector2(14, h / 2.0), marker_size, marker_color)
 
+	# Invite d'entrée/sortie au-dessus d'une porte à portée.
+	if not _nearby_door.is_empty() and not _in_dialogue and _nearby_npc == null:
+		var door_font = ThemeDB.fallback_font
+		var door_pos: Vector2 = _nearby_door["position"]
+		draw_string(door_font, door_pos + Vector2(-90, -42), "[E] %s" % _nearby_door["label"], HORIZONTAL_ALIGNMENT_CENTER, 180, 14, Color(1, 1, 0.6))
+
 	# Invite d'interaction au-dessus du PNJ à portée (masquée pendant un
 	# dialogue déjà en cours, pas la peine de la répéter).
 	if _nearby_npc != null and not _in_dialogue:
 		var font = ThemeDB.fallback_font
 		var prompt_pos = _nearby_npc.position + Vector2(-50, -50)
 		draw_string(font, prompt_pos, "[E] Parler", HORIZONTAL_ALIGNMENT_CENTER, 100, 14, Color(1, 1, 0.6))
+
+# Parquet : fines lignes horizontales sur le sol d'une salle intérieure.
+func _draw_interior_planks(w: float, h: float) -> void:
+	var line_color = Color(0, 0, 0, 0.12)
+	var y := 40.0
+	while y < h:
+		draw_line(Vector2(0, y), Vector2(w, y), line_color, 1.0)
+		y += 40.0
+
+# Dessine un bâtiment (corps + toit + porte + enseigne) à partir de son
+# entrée "buildings" dans WorldMap. Dessin 100% code : pas d'image requise.
+func _draw_building(building: Dictionary) -> void:
+	var rect: Rect2 = building["rect"]
+	var body_color: Color = building.get("color", Color(0.55, 0.5, 0.45))
+	var roof_color: Color = building.get("roof_color", Color(0.4, 0.2, 0.2))
+
+	draw_rect(rect, body_color)
+	var roof_height = rect.size.y * 0.38
+	var roof_rect = Rect2(rect.position + Vector2(-8, -10), Vector2(rect.size.x + 16, roof_height + 10))
+	draw_rect(roof_rect, roof_color)
+	draw_rect(roof_rect, Color.BLACK, false, 2.0)
+	draw_rect(rect, Color.BLACK, false, 2.0)
+
+	# Fenêtres.
+	var window_color = Color(0.85, 0.85, 0.6, 0.9)
+	var window_y = rect.position.y + roof_height + 14
+	for i in range(2):
+		var wx = rect.position.x + rect.size.x * (0.2 + 0.45 * i)
+		draw_rect(Rect2(wx, window_y, 28, 22), window_color)
+		draw_rect(Rect2(wx, window_y, 28, 22), Color.BLACK, false, 1.5)
+
+	# Enseigne (nom du bâtiment).
+	var font = ThemeDB.fallback_font
+	draw_string(font, Vector2(rect.position.x, rect.position.y - 16), building.get("name", ""), HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 16, Color.WHITE)
+
+# Petite porte en bois posée au pied du bâtiment (ou marqueur de sortie
+# pour une porte d'intérieur).
+func _draw_door(door: Dictionary) -> void:
+	var pos: Vector2 = door["position"]
+	var door_rect = Rect2(pos + Vector2(-14, -34), Vector2(28, 34))
+	draw_rect(door_rect, Color(0.4, 0.25, 0.12))
+	draw_rect(door_rect, Color.BLACK, false, 2.0)
+	draw_circle(pos + Vector2(8, -16), 2.0, Color(0.9, 0.8, 0.3))
 
 # Dessine un hexagone plein + contour, centré à `center`, de "rayon"
 # `size` — utilisé pour les marqueurs de sortie de zone.
