@@ -281,6 +281,30 @@ const ZONES: Dictionary = {
 		"doors": [
 			{"position": Vector2(400, 565), "label": "Sortir", "target": "Village_Caserne", "spawn": Vector2(590, 342)},
 		],
+		"props": [
+			{"rect": Rect2(330, 60, 140, 46), "color": Color(0.45, 0.32, 0.18), "label": "Tableau de quêtes"},
+			{"rect": Rect2(90, 70, 150, 40), "color": Color(0.3, 0.3, 0.34), "label": "Casiers d'équipement"},
+			{"rect": Rect2(560, 70, 150, 40), "color": Color(0.3, 0.3, 0.34), "label": "Râtelier de lances"},
+			{"rect": Rect2(120, 330, 140, 40), "color": Color(0.4, 0.28, 0.16), "label": "Table de garde"},
+		],
+		"npcs": [
+			{
+				# Pas de dialogue : [E] ouvre directement le tableau.
+				"name": "Tableau de quêtes",
+				"position": Vector2(400, 128),
+				"service": "quests",
+				"marker_color": Color(0.9, 0.75, 0.3),
+			},
+			{
+				"name": "Sergent",
+				"position": Vector2(560, 300),
+				"dialogue": [
+					"Au rapport ! Je suis le sergent de la garde du village.",
+					"Les Orcs sont de plus en plus audacieux. Regarde le tableau : on y affiche les missions et leur prime.",
+					"Reviens ici une fois ta mission accomplie pour toucher ta récompense.",
+				],
+			},
+		],
 	},
 }
 

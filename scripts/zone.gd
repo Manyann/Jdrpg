@@ -119,6 +119,10 @@ var _shop_items_container: VBoxContainer
 var _shop_npc: Npc = null
 var _shop_tab_buttons: Dictionary = {}
 var _shop_active_kind: String = "weapon"
+# --- Tableau de quêtes (caserne) ---
+var _quest_panel: PanelContainer
+var _quest_items_container: VBoxContainer
+
 # --- Panneau d'atelier d'alchimie ---
 var _craft_panel: PanelContainer
 var _craft_gold_label: Label
@@ -153,6 +157,7 @@ func _setup_npcs() -> void:
 		npc.shop_kinds = npc_data.get("shop_kinds", npc.shop_kinds)
 		npc.shop_title = npc_data.get("shop_title", npc.shop_title)
 		npc.service = npc_data.get("service", "")
+		npc.marker_color = npc_data.get("marker_color", npc.marker_color)
 		npc.position = npc_data.get("position", Vector2.ZERO)
 		add_child(npc)
 		_npcs.append(npc)
@@ -403,6 +408,7 @@ func _build_ui() -> void:
 	_build_inventory_panel(canvas)
 	_build_shop_panel(canvas)
 	_build_craft_panel(canvas)
+	_build_quest_panel(canvas)
 
 # Barre de statut fixe en bas de l'écran (façon Dofus) : nom, PV, EA,
 # bouton Inventaire. Reste affichée en permanence pendant l'exploration.
@@ -737,6 +743,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			_close_shop()
 		elif _craft_panel.visible:
 			_close_craft()
+		elif _quest_panel.visible:
+			_close_quest_board()
 		elif _nearby_npc != null:
 			if not _nearby_npc.dialogue_lines.is_empty():
 				_start_dialogue(_nearby_npc)
@@ -758,8 +766,8 @@ func _unhandled_input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	_update_nearby_npc()
 
-	if _in_dialogue or _shop_panel.visible or _craft_panel.visible:
-		return  # On ne bouge pas pendant un dialogue/boutique/atelier.
+	if _in_dialogue or _shop_panel.visible or _craft_panel.visible or _quest_panel.visible:
+		return  # On ne bouge pas pendant un dialogue/boutique/atelier/tableau.
 
 	var movement = Vector2.ZERO
 
@@ -1004,6 +1012,164 @@ func _open_npc_service(npc: Npc) -> void:
 		_open_shop(npc)
 	elif npc.service == "craft":
 		_open_craft()
+	elif npc.service == "quests":
+		_open_quest_board()
+
+# ---------- Tableau de quêtes (caserne) ----------
+
+func _build_quest_panel(canvas: CanvasLayer) -> void:
+	var center_container = CenterContainer.new()
+	center_container.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center_container.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	canvas.add_child(center_container)
+
+	_quest_panel = PanelContainer.new()
+	var style = StyleBoxFlat.new()
+	style.bg_color = Color(0.12, 0.09, 0.06, 0.96)
+	style.set_corner_radius_all(10)
+	style.set_content_margin_all(18)
+	_quest_panel.add_theme_stylebox_override("panel", style)
+	_quest_panel.custom_minimum_size = Vector2(560, 0)
+	_quest_panel.visible = false
+	center_container.add_child(_quest_panel)
+
+	var vbox = VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 10)
+	_quest_panel.add_child(vbox)
+
+	var title = Label.new()
+	title.text = "Tableau de quêtes"
+	title.add_theme_font_size_override("font_size", 18)
+	vbox.add_child(title)
+
+	var scroll = ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(0, 360)
+	vbox.add_child(scroll)
+
+	_quest_items_container = VBoxContainer.new()
+	_quest_items_container.add_theme_constant_override("separation", 6)
+	_quest_items_container.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(_quest_items_container)
+
+	var close_button = Button.new()
+	close_button.text = "Fermer [E]"
+	close_button.custom_minimum_size = Vector2(0, 36)
+	close_button.pressed.connect(_close_quest_board)
+	vbox.add_child(close_button)
+
+func _open_quest_board() -> void:
+	_quest_panel.visible = true
+	_refresh_quest_panel()
+
+func _close_quest_board() -> void:
+	_quest_panel.visible = false
+
+# Sections dans l'ordre : récompenses à récupérer, en cours, disponibles,
+# puis le nombre de quêtes déjà terminées.
+func _refresh_quest_panel() -> void:
+	for child in _quest_items_container.get_children():
+		child.queue_free()
+
+	var sections = [
+		["complete", "Terminées - récompense à récupérer"],
+		["active", "En cours"],
+		["available", "Disponibles"],
+	]
+	var done_count := 0
+	for quest in QuestCatalog.get_all():
+		if WorldManager.get_quest_state(quest["id"]) == "done":
+			done_count += 1
+
+	var any_shown := false
+	for section in sections:
+		var quests: Array = QuestCatalog.get_all().filter(func(q): return WorldManager.get_quest_state(q["id"]) == section[0])
+		if quests.is_empty():
+			continue
+		any_shown = true
+		var header = Label.new()
+		header.text = section[1]
+		header.add_theme_font_size_override("font_size", 14)
+		header.modulate = Color(0.9, 0.8, 0.3)
+		_quest_items_container.add_child(header)
+		for quest in quests:
+			_add_quest_row(quest, section[0])
+
+	if not any_shown:
+		var empty_label = Label.new()
+		empty_label.text = "Plus aucune mission pour le moment."
+		empty_label.modulate = Color(0.7, 0.7, 0.7)
+		_quest_items_container.add_child(empty_label)
+
+	if done_count > 0:
+		var done_label = Label.new()
+		done_label.text = "Missions accomplies : %d" % done_count
+		done_label.add_theme_font_size_override("font_size", 12)
+		done_label.modulate = Color(0.6, 0.8, 0.6)
+		_quest_items_container.add_child(done_label)
+
+func _add_quest_row(quest: Dictionary, state: String) -> void:
+	var row_panel = PanelContainer.new()
+	var row_style = StyleBoxFlat.new()
+	row_style.bg_color = Color(1, 1, 1, 0.05)
+	row_style.set_corner_radius_all(6)
+	row_style.set_content_margin_all(8)
+	row_panel.add_theme_stylebox_override("panel", row_style)
+	_quest_items_container.add_child(row_panel)
+
+	var row = HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	row_panel.add_child(row)
+
+	var info = VBoxContainer.new()
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(info)
+
+	var title = Label.new()
+	title.text = quest["title"]
+	title.add_theme_font_size_override("font_size", 15)
+	info.add_child(title)
+
+	var description = Label.new()
+	description.text = quest["description"]
+	description.add_theme_font_size_override("font_size", 12)
+	description.modulate = Color(0.8, 0.8, 0.8)
+	description.autowrap_mode = TextServer.AUTOWRAP_WORD
+	description.custom_minimum_size = Vector2(340, 0)
+	info.add_child(description)
+
+	var detail = Label.new()
+	detail.add_theme_font_size_override("font_size", 12)
+	detail.text = "Récompense : %d Or, %d XP" % [quest["reward_gold"], quest["reward_xp"]]
+	if state == "active" or state == "complete":
+		detail.text = "Progression : %d / %d   -   %s" % [WorldManager.get_quest_progress(quest["id"]), quest["count"], detail.text]
+	detail.modulate = Color(0.95, 0.85, 0.5)
+	info.add_child(detail)
+
+	var button = Button.new()
+	button.custom_minimum_size = Vector2(110, 34)
+	button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	match state:
+		"complete":
+			button.text = "Récupérer"
+			button.pressed.connect(func(): _claim_quest(quest["id"]))
+		"active":
+			button.text = "En cours"
+			button.disabled = true
+		_:
+			var level_ok = WorldManager.party_level >= quest.get("min_level", 1)
+			button.text = "Accepter" if level_ok else "Niveau %d" % quest.get("min_level", 1)
+			button.disabled = not level_ok
+			button.pressed.connect(func(): _accept_quest(quest["id"]))
+	row.add_child(button)
+
+func _accept_quest(id: String) -> void:
+	WorldManager.accept_quest(id)
+	_refresh_quest_panel()
+
+func _claim_quest(id: String) -> void:
+	if WorldManager.claim_quest_reward(id):
+		_refresh_status_bar()
+	_refresh_quest_panel()
 
 # ---------- Atelier d'alchimie ----------
 

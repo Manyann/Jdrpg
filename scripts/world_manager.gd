@@ -41,6 +41,12 @@ var party_armors: Array = []
 var party_accessories: Array = []
 var party_arrows: Array = []
 
+# Quêtes du tableau de la caserne (voir QuestCatalog) : {id: {"state":
+# "active" / "complete" / "done", "progress": int}}. Absente = jamais
+# acceptée. "complete" = objectif atteint, récompense à récupérer à la
+# caserne ; "done" = récompense déjà perçue.
+var party_quests: Dictionary = {}
+
 # Ingrédients d'alchimie possédés : {id d'ingrédient (voir
 # IngredientCatalog): quantité}. Consommés à la fabrication d'une potion
 # (voir Alchemy, zone.gd).
@@ -149,6 +155,57 @@ func consume_ingredients(recipe: Dictionary) -> bool:
 			party_ingredients.erase(id)
 	return true
 
+# ---------- Quêtes ----------
+
+# "available" (jamais acceptée) / "active" / "complete" / "done".
+func get_quest_state(id: String) -> String:
+	return party_quests.get(id, {}).get("state", "available")
+
+func get_quest_progress(id: String) -> int:
+	return party_quests.get(id, {}).get("progress", 0)
+
+# Accepte une quête disponible (niveau suffisant). Renvoie false sinon.
+func accept_quest(id: String) -> bool:
+	var data = QuestCatalog.get_data(id)
+	if data.is_empty() or get_quest_state(id) != "available":
+		return false
+	if party_level < data.get("min_level", 1):
+		return false
+	party_quests[id] = {"state": "active", "progress": 0}
+	return true
+
+# À appeler à la fin d'un combat de rencontre GAGNÉ avec la liste des noms
+# d'ennemis affrontés : fait avancer les quêtes actives et marque comme
+# "complete" celles dont l'objectif est atteint.
+func update_quest_progress(enemy_names: Array) -> void:
+	for id in party_quests.keys():
+		var quest = party_quests[id]
+		if quest["state"] != "active":
+			continue
+		var data = QuestCatalog.get_data(id)
+		var gained := 0
+		match data.get("type", ""):
+			"victory":
+				gained = 1
+			"kill":
+				for enemy_name in enemy_names:
+					if enemy_name == data.get("target", ""):
+						gained += 1
+		quest["progress"] = min(quest["progress"] + gained, data.get("count", 1))
+		if quest["progress"] >= data.get("count", 1):
+			quest["state"] = "complete"
+
+# Verse la récompense d'une quête terminée. Renvoie false si elle n'est
+# pas dans l'état "complete".
+func claim_quest_reward(id: String) -> bool:
+	if get_quest_state(id) != "complete":
+		return false
+	var data = QuestCatalog.get_data(id)
+	add_gold(data.get("reward_gold", 0))
+	add_experience(data.get("reward_xp", 0))
+	party_quests[id]["state"] = "done"
+	return true
+
 # Dépense de l'or si possible. Renvoie false (et ne change rien) si le
 # joueur n'a pas assez d'or — à toujours vérifier avant un achat.
 func spend_gold(amount: int) -> bool:
@@ -210,6 +267,7 @@ func finish_encounter_combat(victory: bool, surviving_hp: int, surviving_ea: int
 		party_current_ea = min(surviving_ea, party_max_ea)
 		current_zone_name = return_zone_name
 		player_spawn_position = return_position
+		update_quest_progress(pending_encounter_enemies)
 
 		# Premiers soins (PS) / Récupération (RE) : appliqués APRÈS la
 		# survie des PV/EA de fin de combat — un vrai "en plus", pas un
