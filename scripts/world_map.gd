@@ -102,34 +102,23 @@ const ZONES: Dictionary = {
 				"position": Vector2(220, 255),
 				"dialogue": [
 					"Bienvenue à l'hôtel de ville, voyageur.",
-					"La mairie s'occupe des affaires courantes du village.",
+					"La mairie tient l'intendance du village : potions, flèches et autres consommables.",
+					"Je t'en achète aussi, à moitié prix.",
 				],
+				# Marchand de consommables : achat ET revente de potions et de
+				# flèches (stock tiré selon le type de ville, voir zone.gd).
+				"is_merchant": true,
+				"shop_kinds": ["potion", "arrow"],
+				"shop_title": "Hôtel de ville - Intendance",
 			},
 			{
 				"name": "Vieil Homme",
 				"position": Vector2(400, 300),
 				"dialogue": [
 					"Bienvenue au village, voyageur.",
-					"L'armurerie est à l'est, l'atelier d'alchimie au nord, et la caserne dans le coin nord-est.",
+					"L'armurerie est à l'est, l'atelier d'alchimie au nord, et la caserne dans le coin nord-est. Pour les consommables, vois l'intendant devant la mairie.",
 					"Prends garde en Forêt : les Orcs y rôdent en nombre.",
 				],
-			},
-			{
-				"name": "Marchande",
-				"position": Vector2(550, 250),
-				"dialogue": [
-					"Bienvenue dans ma boutique !",
-					"Jette un œil à ce que j'ai en stock.",
-				],
-				# Vraie marchande : son stock est tiré au hasard parmi les
-				# 5 catalogues (armes/armures/accessoires/potions/flèches)
-				# selon le type de ville — voir ShopGenerator.roll_stock()
-				# dans zone.gd, _roll_merchant_stock().
-				"is_merchant": true,
-				# Elle ne tient plus que les consommables : l'équipement se
-				# trouve à l'armurerie.
-				"shop_kinds": ["potion", "arrow"],
-				"shop_title": "Boutique de la marchande",
 			},
 		],
 	},
