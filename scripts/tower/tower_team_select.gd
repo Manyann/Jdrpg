@@ -31,6 +31,10 @@ const CARD_HEIGHT: int = 700
 const RACE_IMAGE_DIR: String = "res://assets/races/"
 
 var _validate_button: Button
+var _left_panel: PanelContainer
+var _title_label: Label
+var _subtitle_label: Label
+var _load_button: Button
 var _warning_label: Label
 
 ## Message à afficher UNE fois dans la zone d'avertissement au prochain
@@ -55,7 +59,8 @@ func _ready() -> void:
 	if not TowerManager.has_method("add_character"):
 		push_error("Autoload 'TowerManager' mal configuré : son chemin doit être res://scripts/tower_manager.gd (PAS tower_team_select.gd). Voir Projet > Paramètres du projet > Autoload.")
 		return
-	TowerManager.reset()
+	if not TowerManager.in_camp:
+		TowerManager.reset()  # (Au camp, l'équipe de l'ascension en cours est conservée.)
 	# Un texte de restriction sans règle dans equipment_rules.gd ne serait
 	# JAMAIS appliqué : on le dit dès l'ouverture plutôt que de le taire.
 	var unmapped: Array = TowerManager.get_unmapped_equipment_restrictions()
@@ -176,11 +181,20 @@ func _build_ui() -> void:
 	var title_box := VBoxContainer.new()
 	title_box.add_theme_constant_override("separation", 0)
 	title_row.add_child(title_box)
-	title_box.add_child(_section_title("Création de l'équipe", 28))
+	_title_label = _section_title("Création de l'équipe", 28)
+	title_box.add_child(_title_label)
 	var subtitle := _make_label("Tour de l'infini")
 	subtitle.add_theme_font_size_override("font_size", 12)
 	subtitle.modulate = Color(0.8, 0.75, 0.6)
 	title_box.add_child(subtitle)
+	_subtitle_label = subtitle
+	if TowerManager.in_camp:
+		if TowerManager.camp_full:
+			_title_label.text = "Camp — étage %d terminé" % TowerManager.current_floor
+			subtitle.text = "Repos : soigne, équipe-toi, répartis tes points, choisis tes métiers"
+		else:
+			_title_label.text = "Entre deux combats — étage %d terminé" % TowerManager.current_floor
+			subtitle.text = "Bois tes potions et organise ton équipement"
 
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -209,6 +223,8 @@ func _build_ui() -> void:
 
 	# Gauche : races
 	var left := PanelContainer.new()
+	_left_panel = left
+	left.visible = not TowerManager.in_camp  # Pas de choix de race au camp.
 	left.custom_minimum_size = Vector2(230, 0)
 	left.add_theme_stylebox_override("panel", _panel_style())
 	columns.add_child(left)
@@ -289,6 +305,8 @@ func _build_ui() -> void:
 	load_button.tooltip_text = "Reprend une équipe ou une ascension sauvegardée"
 	load_button.custom_minimum_size = Vector2(150, 40)
 	load_button.pressed.connect(func(): _open_save_popup(false))
+	_load_button = load_button
+	load_button.visible = not TowerManager.in_camp
 	bottom.add_child(load_button)
 	_continue_button = Button.new()
 	_continue_button.custom_minimum_size = Vector2(260, 40)
@@ -308,6 +326,9 @@ func _build_ui() -> void:
 	_validate_button.add_theme_stylebox_override("hover", _button_style(Color(0.58, 0.39, 0.13), Color(1, 0.85, 0.45)))
 	_validate_button.add_theme_stylebox_override("pressed", _button_style(Color(0.35, 0.23, 0.07), GOLD))
 	_validate_button.pressed.connect(_on_validate_pressed)
+	if TowerManager.in_camp:
+		_validate_button.text = "▶  Continuer (étage %d)" % (TowerManager.current_floor + 1)
+		_validate_button.tooltip_text = "Quitte le camp et lance l'étage suivant"
 	bottom.add_child(_validate_button)
 
 	_build_equip_popup()
@@ -331,8 +352,10 @@ func _refresh() -> void:
 
 	_points_label.text = "Points restants : %d / %d" % [TowerManager.points_remaining, TowerManager.TOTAL_POINTS]
 	_gold_label.text = "●  Or : %d PO" % TowerManager.gold
-	if TowerManager.last_run_floors_cleared >= 0:
-		_points_label.text += "   —   Dernière ascension : %d étage(s)" % TowerManager.last_run_floors_cleared
+	if TowerManager.in_camp:
+		_points_label.text = "Étages franchis : %d   ☠ Morts : %d" % [TowerManager.floors_cleared, TowerManager.deaths]
+	elif TowerManager.last_run_floors_cleared >= 0:
+		_points_label.text += "   —   Dernière ascension : %d étage(s), %d mort(s)" % [TowerManager.last_run_floors_cleared, maxi(0, TowerManager.last_run_deaths)]
 
 	_rebuild_race_list()
 	_rebuild_slots()
@@ -355,13 +378,28 @@ func _clear_children(node: Node) -> void:
 		child.queue_free()
 
 func _update_validate_state() -> void:
-	var ready_to_start: bool = TowerManager.is_team_ready()
+	var ready_to_start: bool = TowerManager.is_camp_ready() if TowerManager.in_camp else TowerManager.is_team_ready()
 	_validate_button.disabled = not ready_to_start
 	_update_continue_button()
 	_warning_label.text = ""
 	if _notice != "":
 		_warning_label.text = _notice
 		_notice = ""
+		return
+	if TowerManager.in_camp:
+		# Rappels non bloquants : points ou métiers encore à choisir.
+		var todo: Array = []
+		for i in range(TowerManager.team.size()):
+			var unspent: int = TowerManager.get_stat_points_unspent(i)
+			if unspent > 0:
+				todo.append("%s : %d point(s) à répartir" % [TowerManager.team[i].character_name, unspent])
+		if not ready_to_start:
+			for i in range(TowerManager.team.size()):
+				var reason_camp: String = TowerManager.get_incomplete_reason(i)
+				if reason_camp != "":
+					_warning_label.text = "%s : %s." % [TowerManager.team[i].character_name, reason_camp]
+					return
+		_warning_label.text = " — ".join(todo)
 		return
 	if ready_to_start:
 		return
@@ -427,7 +465,7 @@ func _on_race_clicked(race_name: String) -> void:
 
 func _rebuild_slots() -> void:
 	_clear_children(_slot_grid)
-	var count: int = maxi(SLOT_COUNT_MIN, TowerManager.team.size() + 1)
+	var count: int = TowerManager.team.size() if TowerManager.in_camp else maxi(SLOT_COUNT_MIN, TowerManager.team.size() + 1)
 	for i in range(count):
 		_slot_grid.add_child(_build_slot(i))
 
@@ -470,6 +508,9 @@ func _build_slot(i: int) -> Control:
 		name_label.mouse_filter = Control.MOUSE_FILTER_PASS
 		box.add_child(name_label)
 		var info := _make_label("Niv. %d" % c.level)
+		if TowerManager.in_camp:
+			var fr: Dictionary = TowerManager.get_carried_fractions(i)
+			info.text = "Niv. %d · PV %d%%" % [c.level, int(round(float(fr["hp"]) * 100.0))]
 		info.add_theme_font_size_override("font_size", 11)
 		info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		info.modulate = Color(0.8, 0.78, 0.7)
@@ -524,6 +565,13 @@ func _rebuild_center() -> void:
 		return
 
 	_center_box.add_child(_build_card_header(index))
+	if TowerManager.in_camp and TowerManager.camp_notes.has(index):
+		for note in TowerManager.camp_notes[index]:
+			var note_label := _make_label("★ " + str(note))
+			note_label.add_theme_font_size_override("font_size", 13)
+			note_label.add_theme_color_override("font_color", Color(1.0, 0.85, 0.4))
+			note_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			_center_box.add_child(note_label)
 
 	var race = RaceDatabase.build(c.race_name)
 	var race_line := _make_label(race.get_display_text() if race != null else c.race_name)
@@ -534,6 +582,9 @@ func _rebuild_center() -> void:
 	# PV / EA de départ du personnage (race, métiers, niveaux) ; détail au survol.
 	var progression: Dictionary = TowerManager.get_hp_ea_progression(index)
 	var vitals := _make_label("PV : %d     EA : %d" % [progression["hp"], progression["ea"]])
+	if TowerManager.in_camp:
+		var vit: Dictionary = _camp_vitals(index)
+		vitals.text = "PV : %d / %d     EA : %d / %d" % [vit["hp"], vit["max_hp"], vit["ea"], vit["max_ea"]]
 	vitals.add_theme_font_size_override("font_size", 14)
 	vitals.add_theme_color_override("font_color", Color(0.95, 0.85, 0.6))
 	vitals.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -570,6 +621,9 @@ func _rebuild_center() -> void:
 	_center_box.add_child(_build_metier_block(index))
 	_center_box.add_child(HSeparator.new())
 	_center_box.add_child(_build_abilities_block(index))
+	if TowerManager.in_camp:
+		_center_box.add_child(HSeparator.new())
+		_center_box.add_child(_build_consumables_block(index))
 	_center_box.add_child(HSeparator.new())
 	_center_box.add_child(_build_equipment_block(index))
 	_constrain_width(_center_box)
@@ -604,6 +658,8 @@ func _build_card_header(index: int) -> Control:
 	)
 	row.add_child(name_edit)
 
+	if TowerManager.in_camp:
+		return row  # Pas de retrait de personnage au camp.
 	var remove_btn := Button.new()
 	remove_btn.text = "✕"
 	remove_btn.tooltip_text = "Retirer ce personnage (récupère ses points et son équipement)"
@@ -629,6 +685,8 @@ func _get_race_texture(race_name: String) -> Texture2D:
 # caractéristique et relèvent la limite des stats, rappelée dessous.
 func _build_level_row(index: int) -> Control:
 	var c = TowerManager.team[index]
+	if TowerManager.in_camp:
+		return _build_camp_level_row(index)
 
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 0)
@@ -962,6 +1020,7 @@ func _build_metier_option(index: int, threshold: int) -> OptionButton:
 			current = c.metier_code_l7
 		10:
 			current = c.metier_code_l10
+	var camp_locked: bool = TowerManager.is_metier_locked(index, threshold)
 	if threshold > 1:
 		if c.level < threshold:
 			disabled_reason = "Niveau %d requis" % threshold
@@ -997,6 +1056,9 @@ func _build_metier_option(index: int, threshold: int) -> OptionButton:
 		if choice["code"] == current:
 			selected_idx = item_idx
 	opt.selected = selected_idx
+	if camp_locked:
+		opt.disabled = true  # Choix déjà validé : on ne le reprend pas au camp.
+		opt.tooltip_text = "Métier déjà validé"
 
 	opt.item_selected.connect(func(item_idx):
 		var chosen_code := str(opt.get_item_metadata(item_idx))
@@ -1010,6 +1072,184 @@ func _build_metier_option(index: int, threshold: int) -> OptionButton:
 	return opt
 
 # Résumé de l'équipement porté + accès à la boutique.
+# ---------- Camp ----------
+
+# PV / EA courants et maximums réels (équipement compris), d'après une unité
+# temporaire construite comme en combat ; les fractions viennent du dernier étage.
+func _camp_vitals(index: int) -> Dictionary:
+	var character = TowerManager.team[index]
+	var unit := CombatUnit.new()
+	unit.team = CombatUnit.Team.PLAYER
+	unit.unit_name = character.character_name
+	unit.spells = []
+	var progression: Dictionary = TowerManager.get_hp_ea_progression(index)
+	unit.base_max_hp = int(progression["hp"])
+	unit.base_max_ea = int(progression["ea"])
+	unit.progression_managed = true
+	unit.equipped_race = RaceDatabase.build(character.race_name)
+	var chain: Array = TowerManager.get_metier_chain_codes(index)
+	if not chain.is_empty():
+		unit.equipped_metier = MetierDatabase.build(str(chain.back()))
+		var top_first: Array = chain.duplicate()
+		top_first.reverse()
+		unit.forced_metier_chain = top_first
+	unit.level = character.level
+	unit.pretre_order = character.pretre_order
+	unit.base_courage = TowerManager.get_stat_value(index, "courage")
+	unit.base_intelligence_stat = TowerManager.get_stat_value(index, "intelligence")
+	unit.base_charisme_stat = TowerManager.get_stat_value(index, "charisme")
+	unit.base_adresse_stat = TowerManager.get_stat_value(index, "adresse")
+	unit.base_force_stat = TowerManager.get_stat_value(index, "force")
+	unit.base_chance_stat = TowerManager.get_stat_value(index, "chance")
+	unit.equipped_weapon = character.equipped_weapon.duplicate() if character.equipped_weapon != null else null
+	unit.off_hand_weapon = character.equipped_off_hand.duplicate() if character.equipped_off_hand != null else null
+	unit.equipped_armor = null
+	unit.equipped_armor_pieces = []
+	for piece in character.equipped_armor.values():
+		unit.equipped_armor_pieces.append(piece.duplicate())
+	unit.equipped_accessories = []
+	for accessory in character.equipped_accessories:
+		unit.equipped_accessories.append(accessory.duplicate())
+	add_child(unit)
+	unit.visible = false
+	var max_hp: int = maxi(1, int(unit.max_hp))
+	var max_ea: int = maxi(0, int(unit.max_ea))
+	unit.queue_free()
+	var fr: Dictionary = TowerManager.get_carried_fractions(index)
+	return {
+		"max_hp": max_hp, "max_ea": max_ea,
+		"hp": int(round(max_hp * float(fr["hp"]))),
+		"ea": int(round(max_ea * float(fr["ea"]))),
+	}
+
+func _build_camp_level_row(index: int) -> Control:
+	var c = TowerManager.team[index]
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 0)
+	var label := Label.new()
+	label.text = "Niveau %d" % c.level
+	label.add_theme_font_size_override("font_size", 16)
+	box.add_child(label)
+	var cap := Label.new()
+	var need: int = TowerManager.xp_to_next_level(c.level)
+	if need > 0:
+		cap.text = "Expérience : %d / %d" % [c.xp, need]
+	else:
+		cap.text = "Niveau maximum"
+	cap.add_theme_font_size_override("font_size", 11)
+	cap.modulate = Color(0.75, 0.75, 0.8)
+	box.add_child(cap)
+	var lim := Label.new()
+	lim.text = "Limite des caractéristiques : %d" % TowerManager.get_level_stat_cap(c.level)
+	lim.add_theme_font_size_override("font_size", 11)
+	lim.modulate = Color(0.75, 0.75, 0.8)
+	box.add_child(lim)
+	return box
+
+# Consommables portés (utiliser / vendre) et boutique de potions.
+func _build_consumables_block(index: int) -> Control:
+	var c = TowerManager.team[index]
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 3)
+	var title := Label.new()
+	title.text = "Consommables"
+	title.add_theme_font_size_override("font_size", 13)
+	title.add_theme_color_override("font_color", GOLD)
+	box.add_child(title)
+
+	if c.potions_data.is_empty():
+		var none := Label.new()
+		none.text = "Aucun consommable."
+		none.add_theme_font_size_override("font_size", 12)
+		none.modulate = Color(0.6, 0.6, 0.6)
+		box.add_child(none)
+	for i in range(c.potions_data.size()):
+		var data: Dictionary = c.potions_data[i]
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 4)
+		var l := Label.new()
+		l.text = "• %s" % str(data.get("name", "Potion"))
+		l.add_theme_font_size_override("font_size", 12)
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		l.clip_text = true
+		l.tooltip_text = _potion_info(data)
+		l.mouse_filter = Control.MOUSE_FILTER_STOP
+		row.add_child(l)
+		var use := Button.new()
+		use.text = "Utiliser"
+		var potion_index: int = i
+		use.pressed.connect(func():
+			var vit: Dictionary = _camp_vitals(index)
+			var res: String = TowerManager.use_potion_at_camp(index, potion_index, int(vit["max_hp"]), int(vit["max_ea"]))
+			_notice = "%s : %s" % [c.character_name, res] if res != "" else ""
+			_refresh()
+		)
+		row.add_child(use)
+		if TowerManager.camp_full:
+			var sell := Button.new()
+			sell.text = "Vendre (%d)" % int(int(data.get("price", 0)) * TowerManager.SELL_PERCENT / 100.0)
+			sell.pressed.connect(func():
+				TowerManager.sell_potion(index, potion_index)
+				_refresh()
+			)
+			row.add_child(sell)
+		box.add_child(row)
+
+	if not TowerManager.camp_full:
+		return box
+	var shop_title := Label.new()
+	shop_title.text = "Boutique (pour %s)" % c.character_name
+	shop_title.add_theme_font_size_override("font_size", 12)
+	shop_title.modulate = Color(0.85, 0.8, 0.6)
+	box.add_child(shop_title)
+	for data in TowerManager.get_shop_potions():
+		var shop_row := HBoxContainer.new()
+		shop_row.add_theme_constant_override("separation", 4)
+		var sl := Label.new()
+		sl.text = "%s — %d PO" % [str(data.get("name", "Potion")), int(data.get("price", 0))]
+		sl.add_theme_font_size_override("font_size", 12)
+		sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sl.clip_text = true
+		sl.tooltip_text = _potion_info(data)
+		sl.mouse_filter = Control.MOUSE_FILTER_STOP
+		shop_row.add_child(sl)
+		var buy := Button.new()
+		buy.text = "Acheter"
+		buy.disabled = TowerManager.gold < int(data.get("price", 0))
+		var item: Dictionary = data
+		buy.pressed.connect(func():
+			TowerManager.buy_potion(index, item)
+			_refresh()
+		)
+		shop_row.add_child(buy)
+		box.add_child(shop_row)
+	return box
+
+func _potion_info(data: Dictionary) -> String:
+	var parts: Array = []
+	if data.has("heal_amount"):
+		parts.append("Rend %d PV" % int(data["heal_amount"]))
+	if data.has("mana_amount"):
+		parts.append("Rend %d EA" % int(data["mana_amount"]))
+	return ", ".join(parts)
+
+# Ligne d'équipement avec bouton "Vendre" au camp.
+func _gear_sell_row(title: String, value: String, price: int, on_sell: Callable) -> Control:
+	var line := _gear_line(title, value)
+	if not TowerManager.in_camp or not TowerManager.camp_full or value == "":
+		return line
+	var row := HBoxContainer.new()
+	line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(line)
+	var b := Button.new()
+	b.text = "Vendre (%d)" % int(price * TowerManager.SELL_PERCENT / 100.0)
+	b.pressed.connect(func():
+		on_sell.call()
+		_refresh()
+	)
+	row.add_child(b)
+	return row
+
 func _build_equipment_block(index: int) -> Control:
 	var c = TowerManager.team[index]
 	var box := VBoxContainer.new()
@@ -1020,18 +1260,28 @@ func _build_equipment_block(index: int) -> Control:
 	caption.add_theme_font_size_override("font_size", 13)
 	box.add_child(caption)
 
-	box.add_child(_gear_line("Arme", c.equipped_weapon.weapon_name if c.equipped_weapon != null else ""))
+	box.add_child(_gear_sell_row("Arme", c.equipped_weapon.weapon_name if c.equipped_weapon != null else "", c.equipped_weapon.price if c.equipped_weapon != null else 0, func(): TowerManager.sell_equipped(index, "weapon")))
 	if TowerManager.can_dual_wield(index):
-		box.add_child(_gear_line("2e arme", c.equipped_off_hand.weapon_name if c.equipped_off_hand != null else ""))
+		box.add_child(_gear_sell_row("2e arme", c.equipped_off_hand.weapon_name if c.equipped_off_hand != null else "", c.equipped_off_hand.price if c.equipped_off_hand != null else 0, func(): TowerManager.sell_equipped(index, "off_hand")))
 	# Un emplacement par ligne : les 5 pièces d'armure, puis le bouclier, à part.
 	for piece_slot in EquipmentRules.ARMOR_SLOTS + [EquipmentRules.SHIELD_SLOT]:
 		var piece = c.equipped_armor.get(piece_slot)
-		box.add_child(_gear_line(EquipmentRules.SLOT_LABELS[piece_slot], piece.armor_name if piece != null else ""))
-	var accessory_names: Array = []
-	for acc in c.equipped_accessories:
-		if acc != null:
-			accessory_names.append(acc.accessory_name)
-	box.add_child(_gear_line("Accessoires", ", ".join(accessory_names)))
+		var slot_key = piece_slot
+		box.add_child(_gear_sell_row(EquipmentRules.SLOT_LABELS[piece_slot], piece.armor_name if piece != null else "", piece.price if piece != null else 0, func(): TowerManager.sell_equipped(index, "armor", slot_key)))
+	if TowerManager.in_camp:
+		for ai in range(c.equipped_accessories.size()):
+			var acc = c.equipped_accessories[ai]
+			if acc != null:
+				var acc_index: int = ai
+				box.add_child(_gear_sell_row("Accessoire", acc.accessory_name, acc.price, func(): TowerManager.sell_equipped(index, "accessory", acc_index)))
+		if c.equipped_accessories.is_empty():
+			box.add_child(_gear_line("Accessoires", ""))
+	else:
+		var accessory_names: Array = []
+		for acc in c.equipped_accessories:
+			if acc != null:
+				accessory_names.append(acc.accessory_name)
+		box.add_child(_gear_line("Accessoires", ", ".join(accessory_names)))
 
 	# Armes de réserve : emportées au combat, équipées au double-clic.
 	if not c.spare_weapons.is_empty():
@@ -1046,15 +1296,31 @@ func _build_equipment_block(index: int) -> Control:
 			spare_label.add_theme_font_size_override("font_size", 12)
 			spare_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			spare_row.add_child(spare_label)
-			var sell_btn := Button.new()
-			sell_btn.text = "Vendre"
-			sell_btn.custom_minimum_size = Vector2(64, 0)
 			var spare_index: int = i
-			sell_btn.pressed.connect(func():
-				TowerManager.sell_spare_weapon(index, spare_index)
-				_refresh()
-			)
-			spare_row.add_child(sell_btn)
+			if TowerManager.in_camp:
+				for hand in ["main", "off"]:
+					if hand == "off" and not TowerManager.can_dual_wield(index):
+						continue
+					var eq_btn := Button.new()
+					eq_btn.text = "Main" if hand == "main" else "2e main"
+					var why: String = TowerManager.get_spare_equip_reason(index, spare_index, hand)
+					eq_btn.disabled = why != ""
+					eq_btn.tooltip_text = why if why != "" else "Équiper cette arme (l'ancienne passe en réserve)"
+					var chosen_hand: String = hand
+					eq_btn.pressed.connect(func():
+						TowerManager.equip_spare_weapon(index, spare_index, chosen_hand)
+						_refresh()
+					)
+					spare_row.add_child(eq_btn)
+			if not TowerManager.in_camp or TowerManager.camp_full:
+				var sell_btn := Button.new()
+				sell_btn.text = "Vendre"
+				sell_btn.custom_minimum_size = Vector2(64, 0)
+				sell_btn.pressed.connect(func():
+					TowerManager.sell_spare_weapon(index, spare_index)
+					_refresh()
+				)
+				spare_row.add_child(sell_btn)
 			box.add_child(spare_row)
 
 	# Pièces obligatoires du métier qui manquent encore (Gladiateur : casque
@@ -1068,6 +1334,47 @@ func _build_equipment_block(index: int) -> Control:
 		missing_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		box.add_child(missing_label)
 
+	# Munitions : stock porté + achat par lots (création et camp complet).
+	var ammo_title := Label.new()
+	ammo_title.text = "Munitions"
+	ammo_title.add_theme_font_size_override("font_size", 12)
+	box.add_child(ammo_title)
+	if c.arrows_data.is_empty():
+		box.add_child(_gear_line("  Carquois", ""))
+	for entry in c.arrows_data:
+		var ammo_line := _gear_line("  " + str(entry.get("name", "?")), "x%d" % int(entry.get("quantity", 0)))
+		ammo_line.tooltip_text = str(entry.get("info", ""))
+		ammo_line.mouse_filter = Control.MOUSE_FILTER_STOP
+		box.add_child(ammo_line)
+	if not TowerManager.in_camp or TowerManager.camp_full:
+		var ammo_btn := Button.new()
+		ammo_btn.text = "Acheter des munitions..."
+		ammo_btn.pressed.connect(func(): _open_arrow_popup(index))
+		box.add_child(ammo_btn)
+
+	if TowerManager.in_camp:
+		var stow_row := HBoxContainer.new()
+		stow_row.add_theme_constant_override("separation", 4)
+		if c.equipped_weapon != null:
+			var stow_main := Button.new()
+			stow_main.text = "Ranger l'arme principale"
+			stow_main.pressed.connect(func():
+				TowerManager.stow_weapon(index, "main")
+				_refresh()
+			)
+			stow_row.add_child(stow_main)
+		if c.equipped_off_hand != null:
+			var stow_off := Button.new()
+			stow_off.text = "Ranger la 2e arme"
+			stow_off.pressed.connect(func():
+				TowerManager.stow_weapon(index, "off")
+				_refresh()
+			)
+			stow_row.add_child(stow_off)
+		if stow_row.get_child_count() > 0:
+			box.add_child(stow_row)
+		if not TowerManager.camp_full:
+			return box
 	var shop_btn := Button.new()
 	shop_btn.text = "Acheter / équiper..."
 	shop_btn.pressed.connect(func(): _open_equip_popup(index))
@@ -1275,6 +1582,80 @@ func _open_equip_popup(index: int) -> void:
 	# Taille bornée par la fenêtre : 700x640 déborderait d'un écran de 648 px.
 	var vp := get_viewport_rect().size
 	_equip_popup.popup_centered(Vector2i(int(min(700.0, vp.x - 40.0)), int(min(640.0, vp.y - 40.0))))
+
+# ---------- Boutique de munitions ----------
+
+var _arrow_popup: PopupPanel
+var _arrow_popup_box: VBoxContainer
+var _arrow_popup_index: int = -1
+
+func _open_arrow_popup(index: int) -> void:
+	_arrow_popup_index = index
+	if _arrow_popup == null:
+		_arrow_popup = PopupPanel.new()
+		add_child(_arrow_popup)
+		_arrow_popup.popup_hide.connect(_refresh)
+		var scroll := ScrollContainer.new()
+		scroll.custom_minimum_size = Vector2(560, 460)
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		_arrow_popup.add_child(scroll)
+		_arrow_popup_box = VBoxContainer.new()
+		_arrow_popup_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_arrow_popup_box.add_theme_constant_override("separation", 4)
+		scroll.add_child(_arrow_popup_box)
+	_rebuild_arrow_popup()
+	var vp := get_viewport_rect().size
+	_arrow_popup.popup_centered(Vector2i(int(min(600.0, vp.x - 40.0)), int(min(500.0, vp.y - 40.0))))
+
+func _rebuild_arrow_popup() -> void:
+	_clear_children(_arrow_popup_box)
+	if _arrow_popup_index < 0 or _arrow_popup_index >= TowerManager.team.size():
+		return
+	var gold_label := _make_label("●  Or : %d PO   —   lots de %d, %s" % [TowerManager.gold, TowerManager.ARROW_LOT_SIZE, TowerManager.team[_arrow_popup_index].character_name])
+	gold_label.add_theme_font_size_override("font_size", 14)
+	_arrow_popup_box.add_child(gold_label)
+	var hint := _make_label("Chaque munition tirée a 50 % de chance d'être récupérée après le combat (100 % pour les renforcées).")
+	hint.add_theme_font_size_override("font_size", 11)
+	hint.modulate = Color(0.75, 0.75, 0.8)
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_arrow_popup_box.add_child(hint)
+	# Seulement les munitions que ses armes (portées ou en réserve) peuvent tirer :
+	# flèches pour un arc, carreaux pour une arbalète. Aucune arme à munitions :
+	# tout le catalogue est montré.
+	var ammo_kinds: Array = []
+	var shooter = TowerManager.team[_arrow_popup_index]
+	for w in [shooter.equipped_weapon, shooter.equipped_off_hand] + shooter.spare_weapons:
+		if w != null and (w.ammo_type == "Fleche" or w.ammo_type == "Carreau") and not ammo_kinds.has(w.ammo_type):
+			ammo_kinds.append(w.ammo_type)
+	if not ammo_kinds.is_empty():
+		var filter_note := _make_label("Affiché : %s (selon tes armes)." % " et ".join(ammo_kinds.map(func(k): return "flèches" if k == "Fleche" else "carreaux")))
+		filter_note.add_theme_font_size_override("font_size", 11)
+		filter_note.modulate = Color(0.75, 0.75, 0.8)
+		_arrow_popup_box.add_child(filter_note)
+	for data in TowerManager.get_shop_arrows():
+		if not ammo_kinds.is_empty() and not ammo_kinds.has(str(data.get("category", "Fleche"))):
+			continue
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 6)
+		var l := Label.new()
+		var bonus: int = int(data.get("damage_bonus", 0))
+		l.text = "%s%s — %d PO (en stock : %d)" % [str(data.get("name", "?")), (" (%+d)" % bonus) if bonus != 0 else "", int(data.get("price", 0)), TowerManager.get_arrow_stock(_arrow_popup_index, str(data.get("name", "")))]
+		l.add_theme_font_size_override("font_size", 12)
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		l.clip_text = true
+		l.tooltip_text = str(data.get("info", ""))
+		l.mouse_filter = Control.MOUSE_FILTER_STOP
+		row.add_child(l)
+		var buy := Button.new()
+		buy.text = "Acheter"
+		buy.disabled = TowerManager.gold < int(data.get("price", 0))
+		var item: Dictionary = data
+		buy.pressed.connect(func():
+			TowerManager.buy_arrow_lot(_arrow_popup_index, item)
+			_rebuild_arrow_popup()
+		)
+		row.add_child(buy)
+		_arrow_popup_box.add_child(row)
 
 func _on_equip_type_selected(type_id: String) -> void:
 	if type_id == _equip_type:
@@ -1598,7 +1979,15 @@ func _on_add_character_pressed() -> void:
 	_refresh()
 
 func _on_validate_pressed() -> void:
-	if not TowerManager.is_team_ready():
+	if not TowerManager.in_camp and not TowerManager.is_team_ready():
+		return
+	if TowerManager.in_camp:
+		var camp_error: String = TowerManager.leave_camp()
+		if camp_error != "":
+			_notice = camp_error
+			_refresh()
+			return
+		_validate_button.disabled = true
 		return
 	# Lance l'ascension : étage 1, dans la scène de combat (voir
 	# TowerManager.start_run). En cas de problème (étages absents, scène
@@ -1627,7 +2016,7 @@ func _update_continue_button() -> void:
 	if _continue_button == null:
 		return
 	var info: Dictionary = TowerSave.summary(TowerSave.AUTO_SLOT)
-	var resumable: bool = not info.is_empty() and str(info.get("phase", "")) == "run"
+	var resumable: bool = not TowerManager.in_camp and not info.is_empty() and str(info.get("phase", "")) == "run"
 	_continue_button.visible = resumable
 	if resumable:
 		_continue_button.text = "Continuer l'ascension (étage %d)" % int(info.get("floor", 1))

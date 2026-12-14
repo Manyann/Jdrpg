@@ -600,6 +600,10 @@ var effect_to_apply: StatusEffect = null
 ## Ambidextrie" plutôt que la limite normale d'1 action de sort.
 @export var is_weapon_attack: bool = false
 
+## Nombre d'utilisations par combat (-1 = illimité). Géré par l'IA ennemie
+## (voir EnemyAI) : chaque lancer retire une charge.
+@export var charges: int = -1
+
 ## Arme d'origine si c'est une attaque d'arme (permet de proposer un
 ## choix de munition pour les armes à distance). Assigné automatiquement
 ## par Weapon.create_attack_spell() — pas destiné à être édité à la main.

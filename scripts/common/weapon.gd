@@ -28,6 +28,14 @@ enum WeaponType { MELEE, RANGED }
 ## incompatible avec une seconde arme, même avec l'Ambidextrie.
 @export var two_handed: bool = false
 
+## Munition acceptée par une arme à distance : "Fleche" (arc), "Carreau"
+## (arbalète), "none" (arme à feu, javelot... : aucune), "" = inconnue
+## (toutes acceptées, ex. ennemis).
+@export var ammo_type: String = ""
+
+func accepts_arrow(arrow) -> bool:
+	return ammo_type == "" or (ammo_type != "none" and ammo_type == arrow.category)
+
 ## Dégâts en dés (façon "1D+3" = dice_count 1, dice_modifier 3, dé à 6
 ## faces implicite). Si dice_count = 0, l'arme fait des dégâts FIXES
 ## (juste dice_modifier, pas de hasard) — c'est le cas des armes

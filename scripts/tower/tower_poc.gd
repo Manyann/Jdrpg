@@ -57,6 +57,7 @@ const ENEMIES: Dictionary = {
 		"attack": 10, "parade": 10, "adresse": 12,
 		"force": 8, "intelligence": 8, "charisme": 8, "chance": 8,
 		"armor": 1, "xp": 3, "spells": [], "sprite_from": "Orc",
+		"traits": {"animal": true},
 	},
 	"Guerrier maudit": {
 		"max_hp": 40, "max_pm": 3, "max_ea": 12, "courage": 18,
@@ -93,6 +94,7 @@ const ENEMIES: Dictionary = {
 		"weapon": {"name": "Mandibules", "damage": 10, "dice_count": 2, "dice_modifier": 3,
 			"weapon_type": "melee", "min_range": 1, "max_range": 1},
 		"sprite_from": "Barbare",
+		"traits": {"animal": true},
 	},
 
 	# ----- Ennemis des tables de rencontres par biome (tokens existants) -----
@@ -104,6 +106,7 @@ const ENEMIES: Dictionary = {
 		"weapon": {"name": "Attaque naturelle", "damage": 10, "dice_count": 1, "dice_modifier": 2,
 			"weapon_type": "melee", "min_range": 1, "max_range": 1},
 		"sprite_from": "Orc",
+		"traits": {"animal": true},
 	},
 	"Kallikantzaroi": {
 		"max_hp": 15, "max_pm": 3, "max_ea": 0, "courage": 7,
@@ -162,12 +165,15 @@ const ENEMIES: Dictionary = {
 	},
 	"Brigand costaud": {
 		"max_hp": 22, "max_pm": 3, "max_ea": 0, "courage": 11,
-		"attack": 10, "parade": 9, "adresse": 8,
+		"attack": 10, "parade": 9, "adresse": 14,
 		"force": 8, "intelligence": 8, "charisme": 8, "chance": 8,
 		"armor": 1, "xp": 15, "spells": [],
 		"weapon": {"name": "Attaque naturelle", "damage": 10, "dice_count": 1, "dice_modifier": 3,
 			"weapon_type": "melee", "min_range": 1, "max_range": 1},
 		"sprite_from": "Orc",
+		# 1 chance sur 4 : brigand archer (mêmes dégâts, parade impossible contre lui).
+		"variants": [{"chance": 0.25, "weapon": {"name": "Arc", "damage": 10, "dice_count": 1, "dice_modifier": 3,
+			"weapon_type": "ranged", "min_range": 2, "max_range": 5}}],
 	},
 	"Loup": {
 		"max_hp": 20, "max_pm": 3, "max_ea": 0, "courage": 10,
@@ -177,6 +183,7 @@ const ENEMIES: Dictionary = {
 		"weapon": {"name": "Attaque naturelle", "damage": 10, "dice_count": 1, "dice_modifier": 4,
 			"weapon_type": "melee", "min_range": 1, "max_range": 1},
 		"sprite_from": "Orc",
+		"traits": {"animal": true},
 	},
 	"Orque offensif": {
 		"max_hp": 18, "max_pm": 3, "max_ea": 0, "courage": 10,
@@ -198,21 +205,27 @@ const ENEMIES: Dictionary = {
 	},
 	"Elfe sylvain": {
 		"max_hp": 20, "max_pm": 3, "max_ea": 0, "courage": 8,
-		"attack": 4, "parade": 8, "adresse": 8,
+		"attack": 4, "parade": 8, "adresse": 14,
 		"force": 8, "intelligence": 8, "charisme": 8, "chance": 8,
 		"armor": 0, "xp": 5, "spells": [],
 		"weapon": {"name": "Attaque naturelle", "damage": 10, "dice_count": 1, "dice_modifier": 3,
 			"weapon_type": "melee", "min_range": 1, "max_range": 1},
 		"sprite_from": "Elfe",
+		# 2 chances sur 3 : archer (mêmes dégâts).
+		"variants": [{"chance": 0.6667, "weapon": {"name": "Arc", "damage": 10, "dice_count": 1, "dice_modifier": 3,
+			"weapon_type": "ranged", "min_range": 2, "max_range": 5}}],
 	},
 	"Orque d'élite": {
 		"max_hp": 40, "max_pm": 3, "max_ea": 0, "courage": 14,
-		"attack": 12, "parade": 12, "adresse": 8,
+		"attack": 12, "parade": 12, "adresse": 14,
 		"force": 8, "intelligence": 8, "charisme": 8, "chance": 8,
 		"armor": 3, "xp": 35, "spells": [],
 		"weapon": {"name": "Attaque naturelle", "damage": 10, "dice_count": 1, "dice_modifier": 5,
 			"weapon_type": "melee", "min_range": 1, "max_range": 1},
 		"sprite_from": "Orc",
+		# 1 chance sur 4 : arbalète 2D+3, la cible perd 3 en esquive.
+		"variants": [{"chance": 0.25, "weapon": {"name": "Arbalète", "damage": 10, "dice_count": 2, "dice_modifier": 3,
+			"weapon_type": "ranged", "min_range": 2, "max_range": 5}, "traits": {"on_hit_esq": 3}}],
 	},
 	"Millepattes monstrueux": {
 		"max_hp": 40, "max_pm": 3, "max_ea": 0, "courage": 20,
@@ -222,6 +235,7 @@ const ENEMIES: Dictionary = {
 		"weapon": {"name": "Attaque naturelle", "damage": 10, "dice_count": 1, "dice_modifier": 6,
 			"weapon_type": "melee", "min_range": 1, "max_range": 1},
 		"sprite_from": "Barbare",
+		"traits": {"animal": true},
 	},
 	"Ogre mutant aguerri": {
 		"max_hp": 65, "max_pm": 3, "max_ea": 0, "courage": 20,
@@ -296,6 +310,7 @@ const ENEMIES: Dictionary = {
 		"weapon": {"name": "Attaque naturelle", "damage": 10, "dice_count": 1, "dice_modifier": 2,
 			"weapon_type": "melee", "min_range": 1, "max_range": 1},
 		"sprite_from": "Orc",
+		"traits": {"animal": true},
 	},
 	"Indigène agressif": {
 		"max_hp": 25, "max_pm": 3, "max_ea": 0, "courage": 15,
@@ -314,6 +329,7 @@ const ENEMIES: Dictionary = {
 		"weapon": {"name": "Attaque naturelle", "damage": 10, "dice_count": 1, "dice_modifier": 4,
 			"weapon_type": "melee", "min_range": 1, "max_range": 1},
 		"sprite_from": "Barbare",
+		"traits": {"animal": true},
 	},
 	"Jaguar": {
 		"max_hp": 25, "max_pm": 3, "max_ea": 0, "courage": 12,
@@ -323,6 +339,7 @@ const ENEMIES: Dictionary = {
 		"weapon": {"name": "Attaque naturelle", "damage": 10, "dice_count": 1, "dice_modifier": 5,
 			"weapon_type": "melee", "min_range": 1, "max_range": 1},
 		"sprite_from": "Orc",
+		"traits": {"animal": true},
 	},
 	"Mapinguari": {
 		"max_hp": 50, "max_pm": 3, "max_ea": 0, "courage": 13,
@@ -349,7 +366,7 @@ const ENEMIES: Dictionary = {
 		"armor": 5, "xp": 50, "spells": [],
 		"weapon": {"name": "Attaque naturelle", "damage": 10, "dice_count": 1, "dice_modifier": 0,
 			"weapon_type": "melee", "min_range": 1, "max_range": 1},
-		"traits": {"poison": {"dice": 1, "duration": 3, "name": "Poison", "chance": 1.0}},
+		"traits": {"animal": true, "poison": {"dice": 1, "duration": 3, "name": "Poison", "chance": 1.0}},
 		"sprite_from": "Barbare",
 	},
 	"Chaman indigène": {
@@ -378,7 +395,7 @@ const ENEMIES: Dictionary = {
 		"armor": 1, "xp": 3, "spells": [],
 		"weapon": {"name": "Attaque naturelle", "damage": 10, "dice_count": 1, "dice_modifier": 0,
 			"weapon_type": "melee", "min_range": 1, "max_range": 1},
-		"traits": {"unparryable": true},
+		"traits": {"animal": true, "unparryable": true},
 		"sprite_from": "Orc",
 	},
 	"Gobelin boiteux": {
@@ -392,12 +409,15 @@ const ENEMIES: Dictionary = {
 	},
 	"Prospecteur nain": {
 		"max_hp": 20, "max_pm": 3, "max_ea": 0, "courage": 12,
-		"attack": 9, "parade": 7, "adresse": 8,
+		"attack": 9, "parade": 7, "adresse": 14,
 		"force": 8, "intelligence": 8, "charisme": 8, "chance": 8,
 		"armor": 2, "xp": 12, "spells": [],
 		"weapon": {"name": "Attaque naturelle", "damage": 10, "dice_count": 1, "dice_modifier": 4,
 			"weapon_type": "melee", "min_range": 1, "max_range": 1},
 		"sprite_from": "Orc",
+		# 1 chance sur 4 : pistolet, 1D+5 à distance, 1D+7 au corps à corps (+2 au contact).
+		"variants": [{"chance": 0.25, "weapon": {"name": "Pistolet", "damage": 10, "dice_count": 1, "dice_modifier": 5,
+			"weapon_type": "ranged", "min_range": 1, "max_range": 5}, "traits": {"point_blank_bonus": 2}}],
 	},
 	"Ogre débile": {
 		"max_hp": 40, "max_pm": 3, "max_ea": 0, "courage": 20,
@@ -425,6 +445,7 @@ const ENEMIES: Dictionary = {
 		"weapon": {"name": "Attaque naturelle", "damage": 10, "dice_count": 2, "dice_modifier": 3,
 			"weapon_type": "melee", "min_range": 1, "max_range": 1},
 		"sprite_from": "Barbare",
+		"traits": {"animal": true},
 	},
 	"Maman ours": {
 		"max_hp": 55, "max_pm": 3, "max_ea": 0, "courage": 20,
@@ -434,6 +455,7 @@ const ENEMIES: Dictionary = {
 		"weapon": {"name": "Attaque naturelle", "damage": 10, "dice_count": 2, "dice_modifier": 5,
 			"weapon_type": "melee", "min_range": 1, "max_range": 1},
 		"sprite_from": "Barbare",
+		"traits": {"animal": true},
 	},
 	"Élémentaire de pierre": {
 		"max_hp": 30, "max_pm": 3, "max_ea": 0, "courage": 20,
@@ -447,12 +469,13 @@ const ENEMIES: Dictionary = {
 	},
 	"Dragon des cimes": {
 		"max_hp": 35, "max_pm": 3, "max_ea": 0, "courage": 18,
-		"attack": 12, "parade": 9, "adresse": 8,
-		"force": 8, "intelligence": 8, "charisme": 8, "chance": 8,
+		"attack": 12, "parade": 9, "adresse": 14,
+		"force": 8, "intelligence": 14, "charisme": 14, "chance": 8,
 		"armor": 5, "xp": 55, "spells": [],
 		"weapon": {"name": "Attaque naturelle", "damage": 10, "dice_count": 1, "dice_modifier": 6,
 			"weapon_type": "melee", "min_range": 1, "max_range": 1},
 		"sprite_from": "Barbare",
+		"spell_sets": ["cone_de_feu_x3"],
 	},
 	"Golem de pierre puissant": {
 		"max_hp": 60, "max_pm": 3, "max_ea": 0, "courage": 20,
@@ -466,12 +489,13 @@ const ENEMIES: Dictionary = {
 	},
 	"Vouivre": {
 		"max_hp": 50, "max_pm": 3, "max_ea": 0, "courage": 20,
-		"attack": 10, "parade": 10, "adresse": 8,
-		"force": 8, "intelligence": 8, "charisme": 8, "chance": 8,
+		"attack": 10, "parade": 10, "adresse": 14,
+		"force": 8, "intelligence": 14, "charisme": 14, "chance": 8,
 		"armor": 4, "xp": 100, "spells": [],
 		"weapon": {"name": "Attaque naturelle", "damage": 10, "dice_count": 4, "dice_modifier": 2,
 			"weapon_type": "melee", "min_range": 1, "max_range": 1},
 		"sprite_from": "Barbare",
+		"spell_sets": ["jet_de_foudre_x3"],
 	},
 	"Vouivre protectrice": {
 		"max_hp": 100, "max_pm": 3, "max_ea": 0, "courage": 20,
@@ -548,12 +572,13 @@ const ENEMIES: Dictionary = {
 	},
 	"Dragon de banlieue affamé": {
 		"max_hp": 80, "max_pm": 3, "max_ea": 0, "courage": 20,
-		"attack": 14, "parade": 9, "adresse": 8,
-		"force": 8, "intelligence": 8, "charisme": 8, "chance": 8,
+		"attack": 14, "parade": 9, "adresse": 14,
+		"force": 8, "intelligence": 14, "charisme": 14, "chance": 8,
 		"armor": 7, "xp": 110, "spells": [],
 		"weapon": {"name": "Attaque naturelle", "damage": 10, "dice_count": 3, "dice_modifier": 5,
 			"weapon_type": "melee", "min_range": 1, "max_range": 1},
 		"sprite_from": "Barbare",
+		"spell_sets": ["pluie_de_pierre_x3"],
 	},
 	"Rat": {
 		"max_hp": 6, "max_pm": 3, "max_ea": 0, "courage": 4,
@@ -563,6 +588,7 @@ const ENEMIES: Dictionary = {
 		"weapon": {"name": "Attaque naturelle", "damage": 10, "dice_count": 1, "dice_modifier": 0,
 			"weapon_type": "melee", "min_range": 1, "max_range": 1},
 		"sprite_from": "Orc",
+		"traits": {"animal": true},
 	},
 	"Gobelin des Tréfonds": {
 		"max_hp": 12, "max_pm": 3, "max_ea": 0, "courage": 6,
@@ -949,6 +975,14 @@ static func build_spell_set(set_id: String) -> Array:
 			return [_build_drain_de_vie()]
 		"pretre_neant":
 			return PretreSpellCatalog.build_for_order("Ordre du néant")
+		"cone_de_feu_x3":
+			return [_limited(MageSpellCatalog.new()._build_cone_de_feu(), 3)]
+		"pluie_de_pierre_x3":
+			return [_limited(MageSpellCatalog.new()._build_pluie_de_pierre(), 3)]
+		"jet_de_foudre_x3":
+			var bolt: Spell = _limited(MageSpellCatalog.new()._build_arges(), 3)
+			bolt.spell_name = "Jet de foudre"  # Même sort qu'Arges (Mage).
+			return [bolt]
 		"mage_feu":
 			# Sorts du catalogue Mage dont le SEUL élément est le Feu.
 			var fire: Array = []
@@ -958,6 +992,12 @@ static func build_spell_set(set_id: String) -> Array:
 			return fire
 	push_warning("TowerPoc: ensemble de sorts inconnu '%s'." % set_id)
 	return []
+
+# Sort réservé aux monstres : `charges` utilisations par combat, sans coût en EA.
+static func _limited(spell: Spell, charges: int) -> Spell:
+	spell.charges = charges
+	spell.ea_cost = 0
+	return spell
 
 # Drain de vie : 4 EA, vole 1D+3 PV à un ennemi (dégâts bruts rendus au
 # lanceur, comme Croissant de lune). Portée 1 à 3 (non précisée).

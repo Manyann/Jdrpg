@@ -54,6 +54,14 @@ static func build_weapon_from_data(data: Dictionary) -> Weapon:
 	w.price = data.get("price", 0)
 	w.info_text = data.get("info", "")
 	w.two_handed = str(data.get("category", "")).contains("à 2 mains")
+	match str(data.get("category", "")):
+		"Arcs":
+			w.ammo_type = "Fleche"
+		"Arbalètes":
+			w.ammo_type = "Carreau"
+		_:
+			if data.get("weapon_type", "melee") == "ranged":
+				w.ammo_type = "none"
 	_apply_bonus_fields(w, data)
 
 	# Portée par défaut selon le type — le catalogue n'a pas de portée

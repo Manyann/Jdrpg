@@ -54,6 +54,12 @@ var custom_fallback_color: Color = Color(0, 0, 0, 0)
 ## souvent nécessaire — configurable via UnitDatabase (clé "y_offset"
 ## dans le dict "sprite") sans toucher au code.
 @export var sprite_y_offset: float = 0.0
+## Hauteur (px, avant mise à l'échelle) entre les pieds et le haut de la tête,
+## pour placer le nom juste au-dessus du personnage quand la feuille de
+## sprites a une marge vide au-dessus (voir RaceSprites). -1 = calcul par défaut.
+var sprite_head_height: float = -1.0
+## Dessin lissé (feuilles illustrées, pas du pixel art).
+var sprite_smooth: bool = false
 
 var _sprite: AnimatedSprite2D = null
 
@@ -117,7 +123,7 @@ var base_max_pm: int = 3
 ## Stats secondaires (échelle 1-20 également) :
 ## - force_stat : chaque point au-dessus de 12 ajoute 1 dégât aux
 ##   attaques d'arme en MÊLÉE uniquement (voir get_melee_damage_bonus).
-## - intelligence_stat : chaque 2 points au-dessus de 12 ajoute 1 dégât
+## - intelligence_stat : +1 dégât à 13, puis +1 tous les 2 points (15, 17...)
 ##   (ou 1 soin) aux SORTS/enchantements (voir get_spell_damage_bonus).
 ##   Sert aussi au jet de lancer d'un sort (moyenne avec Adresse ou
 ##   Charisme selon le type du sort).
@@ -376,7 +382,8 @@ func get_melee_damage_bonus() -> int:
 	return max(0, force_stat - 12)
 
 func get_spell_damage_bonus() -> int:
-	return max(0, int((intelligence_stat - 12) / 2.0))
+	# +1 à 13, puis +1 tous les 2 points (13, 15, 17...).
+	return max(0, int((intelligence_stat - 11) / 2.0))
 
 # Recalcule toutes les stats EFFECTIVES à partir des stats de base
 # (base_*) + les bonus de TOUT l'équipement actuellement porté (armes,
@@ -1159,6 +1166,8 @@ func _setup_sprite() -> void:
 	_sprite = AnimatedSprite2D.new()
 	_sprite.sprite_frames = frames
 	_sprite.scale = Vector2(sprite_scale, sprite_scale)
+	if sprite_smooth:
+		_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 
 	# AnimatedSprite2D centre son image sur sa position par défaut. On le
 	# décale vers le haut de la moitié de sa hauteur pour que ce soit le
@@ -1475,7 +1484,10 @@ func _draw() -> void:
 	var color = custom_fallback_color if custom_fallback_color.a > 0 else (player_color if team == Team.PLAYER else enemy_color)
 	var name_y_offset: float
 
-	var token := TokenDatabase.texture_for(self)
+	# Une unité qui a son vrai sprite (race, ennemi : voir RaceSprites/EnemySprites) n'affiche pas de token sur la grille.
+	var token: Texture2D = null
+	if not (sprite_head_height >= 0.0 and _sprite != null):
+		token = TokenDatabase.texture_for(self)
 	if _sprite != null:
 		_sprite.visible = token == null
 	if token != null:
@@ -1495,8 +1507,13 @@ func _draw() -> void:
 		# doit PAS suivre ce réglage (sinon il se désynchronise des pieds
 		# une fois la marge compensée).
 		var full_height = sprite_frame_size.y * sprite_scale
-		draw_arc(Vector2(0, 3), full_height * 0.12, 0, TAU, 24, color, 3.0, true)
-		name_y_offset = sprite_y_offset - full_height - 8
+		if sprite_head_height >= 0.0:
+			var head_px: float = sprite_head_height * sprite_scale
+			draw_arc(Vector2(0, 3), maxf(10.0, head_px * 0.2), 0, TAU, 24, color, 3.0, true)
+			name_y_offset = -head_px - 8
+		else:
+			draw_arc(Vector2(0, 3), full_height * 0.12, 0, TAU, 24, color, 3.0, true)
+			name_y_offset = sprite_y_offset - full_height - 8
 	else:
 		# Fallback : disque de couleur plein (pas encore de sprite pour
 		# cette classe).
@@ -1646,10 +1663,13 @@ func die() -> void:
 	# attend qu'elle se termine avant de retirer l'unité de la scène —
 	# elle est déjà retirée du combat (signal "died" traité par HexGrid),
 	# seul son cadavre reste visible brièvement pour l'effet.
-	if _sprite != null and _sprite.sprite_frames != null and _sprite.sprite_frames.has_animation("death"):
+	var death_anim: String = "death" + _current_facing_suffix
+	if _sprite != null and _sprite.sprite_frames != null and not _sprite.sprite_frames.has_animation(death_anim):
+		death_anim = "death"  # Variante sans direction (anciennes feuilles).
+	if _sprite != null and _sprite.sprite_frames != null and _sprite.sprite_frames.has_animation(death_anim):
 		play_animation("death")
-		var frame_count = _sprite.sprite_frames.get_frame_count("death")
-		var fps = _sprite.sprite_frames.get_animation_speed("death")
+		var frame_count = _sprite.sprite_frames.get_frame_count(death_anim)
+		var fps = _sprite.sprite_frames.get_animation_speed(death_anim)
 		var duration = float(frame_count) / fps if fps > 0 else 0.5
 		await get_tree().create_timer(duration).timeout
 

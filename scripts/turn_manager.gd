@@ -612,10 +612,11 @@ func _build_character_panel(canvas: CanvasLayer) -> void:
 # Munition utilisable pour `unit` : la sélectionnée si elle reste en carquois, sinon
 # la première qui en a encore (null si plus rien ou aucun carquois).
 func _current_arrow(unit):
-	if unit.selected_arrow != null and unit.inventory_arrows.has(unit.selected_arrow) and unit.selected_arrow.quantity > 0:
+	var w = unit.equipped_weapon
+	if unit.selected_arrow != null and unit.inventory_arrows.has(unit.selected_arrow) and unit.selected_arrow.quantity > 0 and (w == null or w.accepts_arrow(unit.selected_arrow)):
 		return unit.selected_arrow
 	for arrow in unit.inventory_arrows:
-		if arrow.quantity > 0:
+		if arrow.quantity > 0 and (w == null or w.accepts_arrow(arrow)):
 			unit.selected_arrow = arrow
 			return arrow
 	return null
@@ -642,6 +643,12 @@ func _add_arrow_selector(unit, holder: VBoxContainer) -> void:
 	var weapon = unit.equipped_weapon
 	if weapon == null or weapon.weapon_type != Weapon.WeaponType.RANGED or unit.inventory_arrows.is_empty():
 		return
+	var any_fit := false
+	for a in unit.inventory_arrows:
+		if weapon.accepts_arrow(a):
+			any_fit = true
+	if not any_fit:
+		return
 	var title := Label.new()
 	title.text = "Munitions"
 	title.add_theme_font_size_override("font_size", 12)
@@ -653,7 +660,11 @@ func _add_arrow_selector(unit, holder: VBoxContainer) -> void:
 	holder.add_child(row)
 	var group := ButtonGroup.new()
 	var current = _current_arrow(unit)
+	var shown := 0
 	for arrow in unit.inventory_arrows:
+		if not weapon.accepts_arrow(arrow):
+			continue  # Flèches pour l'arc, carreaux pour l'arbalète.
+		shown += 1
 		var btn := Button.new()
 		btn.text = arrow.get_display_text()
 		btn.toggle_mode = true
@@ -786,6 +797,9 @@ func _start_current_turn() -> void:
 			else:
 				_hex_grid.begin_delayed_targeting(unit, spell)
 				refresh_ui()
+				# Ennemi : l'IA choisit elle-même la cible de l'incantation.
+				if enemy_ai_enabled and unit.team == CombatUnit.Team.ENEMY:
+					_run_enemy_turn(unit)
 		else:
 			_hex_grid.spawn_floating_text(unit.position, "Incantation... (%d)" % unit.pending_turns_remaining, Color(0.7, 0.5, 0.95))
 			refresh_ui()
@@ -846,6 +860,14 @@ func _finish_tower_floor(result: String) -> void:
 					"hp": u.current_hp, "max_hp": u.max_hp,
 					"ea": u.current_ea, "max_ea": u.max_ea,
 				})
+	if result == "victory" and _hex_grid != null:
+		# Munitions : ce qu'il reste au carquois de chaque aventurier (même tombé).
+		for u in _hex_grid.get_all_units():
+			if u.team == CombatUnit.Team.PLAYER and u.has_meta("tower_index"):
+				var left: Array = []
+				for a in u.inventory_arrows:
+					left.append({"name": a.arrow_name, "quantity": a.quantity})
+				TowerManager.update_arrows_after_combat(int(u.get_meta("tower_index")), left)
 	TowerManager.finish_floor(result, survivors)
 
 # Appelée par HexGrid une fois qu'un sort à canalisation différée
@@ -1207,6 +1229,9 @@ func _use_inventory_potion(unit, potion) -> void:
 		return
 	var gained = unit.use_potion(potion)
 	if gained >= 0:
+		# Tour de l'infini : la potion bue disparaît de l'équipement de l'aventurier.
+		if unit.has_meta("tower_index") and potion.has_meta("tower_potion_uid"):
+			TowerManager.consume_potion_by_uid(int(unit.get_meta("tower_index")), int(potion.get_meta("tower_potion_uid")))
 		var is_heal = potion.potion_type == Potion.PotionType.HEAL
 		var color = Color(0.35, 0.9, 0.5) if is_heal else Color(0.65, 0.45, 0.95)
 		_hex_grid.spawn_floating_text(unit.position, "+%d %s" % [gained, "PV" if is_heal else "EA"], color)
@@ -1532,7 +1557,12 @@ func _show_center_banner(message: String, color: Color, result: String) -> void:
 		UITheme.style_primary_button(tower_button)
 		tower_button.pressed.connect(func():
 			tower_button.disabled = true  # Un double clic enchaînerait deux changements de scène.
+			var tree := get_tree()
 			_finish_tower_floor(result)
+			# Si la scène n'a pas changé (erreur de chargement), on rend le bouton.
+			await tree.create_timer(1.5).timeout
+			if is_instance_valid(tower_button):
+				tower_button.disabled = false
 		)
 		vbox.add_child(tower_button)
 

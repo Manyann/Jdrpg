@@ -1143,6 +1143,10 @@ func spawn_floating_text(world_pos: Vector2, text: String, color: Color) -> void
 # (comportement normal pour la grande majorité des sorts pour
 # l'instant : juste le texte flottant habituel).
 func _spawn_spell_effect(spell: Spell, world_pos: Vector2) -> void:
+	# Les sorts déclarés dans SpellFx (spell_fx.gd) ont leur propre système
+	# (projectile / impact / boucles / terrain) : voir _play_spell_fx.
+	if SpellFx.has_fx(spell.spell_name):
+		return
 	if spell.effect_sprite_path == "" or not ResourceLoader.exists(spell.effect_sprite_path):
 		return
 
@@ -1173,6 +1177,346 @@ func _spawn_spell_effect(spell: Spell, world_pos: Vector2) -> void:
 	sprite.animation_finished.connect(sprite.queue_free)
 	add_child(sprite)
 	sprite.play("play")
+
+# ---------------------------------------------------------------
+# Animations de sorts pilotées par SpellFx (spell_fx.gd) : projectile
+# qui vole du lanceur à la cible, impact sur chaque cible, boucles qui
+# restent sur l'unité tant que l'état dure, effets de terrain.
+# ---------------------------------------------------------------
+## Décalage fin (en pixels) de tous les impacts par rapport au centre de la case.
+## Mets par exemple Vector2(0, 6) pour descendre les effets de 6 px.
+const FX_CELL_BIAS := Vector2(0, 0)
+const FX_PROJECTILE_SPEED := 650.0
+## Opacité des effets qui restent sur une unité (0 = invisible, 1 = opaque), pour ne pas gêner la lecture.
+const FX_LOOP_ALPHA := 0.4
+const FX_LOOP_LAYOUT := {
+	"etre_de_lumiere": {"offset": Vector2(0, -22), "scale": 1.5, "fps": 6.0},
+	"attrape_lumiere": {"offset": Vector2(0, 6), "scale": 1.3, "fps": 8.0},
+	"aspiration_du_neant_aura": {"offset": Vector2(0, -8), "scale": 1.4, "fps": 6.0},
+	"aspiration_du_neant_prep": {"offset": Vector2(0, 8), "scale": 1.3, "fps": 8.0},
+	"infection_icone": {"offset": Vector2(0, -64), "scale": 0.8, "fps": 5.0},
+	"plan_parallele": {"offset": Vector2(0, -16), "scale": 1.0, "fps": 8.0},
+}
+var _fx_loops: Dictionary = {}
+var _fx_loop_clock: float = 0.0
+var _night_fx: AnimatedSprite2D = null
+
+func _process(delta: float) -> void:
+	_fx_loop_clock += delta
+	if _fx_loop_clock >= 0.3:
+		_fx_loop_clock = 0.0
+		_update_fx_loops()
+	_follow_fx_loops()
+
+# Point d'entrée : appelé une fois par lancer (voir _cast_spell).
+func _play_spell_fx(caster: CombatUnit, spell: Spell, targets: Array) -> void:
+	if not SpellFx.has_fx(spell.spell_name):
+		return
+	var terrain: Dictionary = SpellFx.TERRAIN_SPELLS.get(spell.spell_name, {})
+	if not terrain.is_empty() and not bool(terrain.get("manual", false)):
+		_spawn_terrain_fx(String(terrain["terrain"]), float(terrain.get("fps", 5.0)), terrain.get("tint", Color.WHITE))
+	var fx: Dictionary = SpellFx.get_fx(spell.spell_name)
+	if fx.is_empty():
+		return
+	var list: Array = targets
+	if list.is_empty():
+		list = [caster]  # Sort sans cible (SELF...) : l'effet se joue sur le lanceur.
+	# Temps d'attente avant le départ du projectile/impact : animation du
+	# lanceur (parchemin) et préparation d'un sort non différé.
+	var lead: float = 0.0
+	if fx.has("cast"):
+		_spawn_fx_strip(fx["cast"], caster.position + Vector2(0, -34))
+		lead = 0.35
+	if fx.has("prep") and spell.cast_delay <= 0:
+		_spawn_fx_strip(fx["prep"], caster.position)
+		lead = maxf(lead, float(fx["prep"].get("frames", 6)) / maxf(float(fx["prep"].get("fps", 8)), 1.0))
+	# Rayon / cône : depuis le lanceur jusqu'à la cible (ou au centre des cibles).
+	if fx.has("beam"):
+		var center: Vector2 = Vector2.ZERO
+		var n := 0
+		for t in list:
+			if is_instance_valid(t) and t != caster:
+				center += t.position
+				n += 1
+		if n > 0:
+			if lead > 0.0:
+				get_tree().create_timer(lead).timeout.connect(_spawn_fx_beam.bind(fx["beam"], caster.position, center / float(n)))
+			else:
+				_spawn_fx_beam(fx["beam"], caster.position, center / float(n))
+		if not fx.has("impact"):
+			return
+		lead += 0.3
+	var impact: Dictionary = fx.get("impact", {})
+	for t in list:
+		if not is_instance_valid(t):
+			continue
+		if String(impact.get("requires", "")) == "infection" and t.infection_stacks <= 0:
+			continue
+		if fx.has("projectile") and t != caster:
+			var dist: float = caster.position.distance_to(t.position)
+			var duration: float = clampf(dist / FX_PROJECTILE_SPEED, 0.12, 0.7)
+			if lead > 0.0:
+				get_tree().create_timer(lead).timeout.connect(_spawn_fx_projectile.bind(fx["projectile"], caster.position, t.position, duration))
+			else:
+				_spawn_fx_projectile(fx["projectile"], caster.position, t.position, duration)
+			if not impact.is_empty():
+				get_tree().create_timer(lead + duration).timeout.connect(_spawn_fx_strip.bind(impact, t.position))
+		elif not impact.is_empty():
+			if lead > 0.0:
+				get_tree().create_timer(lead).timeout.connect(_spawn_fx_strip.bind(impact, t.position))
+			else:
+				_spawn_fx_strip(impact, t.position)
+
+# Premier temps d'une incantation différée : animation de préparation sur le lanceur.
+func _play_prep_fx(caster: CombatUnit, spell: Spell) -> void:
+	var fx: Dictionary = SpellFx.get_fx(spell.spell_name)
+	if fx.has("prep"):
+		_spawn_fx_strip(fx["prep"], caster.position)
+	elif fx.has("cast"):
+		_spawn_fx_strip(fx["cast"], caster.position + Vector2(0, -34))
+
+# Rayon : la planche est dessinée de gauche (lanceur) à droite (cible).
+func _spawn_fx_beam(entry: Dictionary, from: Vector2, to: Vector2) -> void:
+	var frames := SpellFx.make_frames(entry, false)
+	if frames == null:
+		return
+	var dist: float = from.distance_to(to)
+	var uw: float = maxf(float(entry.get("uw", entry.get("w", 100))), 40.0)
+	var sx: float = clampf((dist + hex_size) / uw, 0.4, 6.0)
+	var sp := AnimatedSprite2D.new()
+	sp.sprite_frames = frames
+	sp.animation = "play"
+	sp.scale = Vector2(sx, clampf(sx, 0.7, 1.6))
+	sp.position = (from + to) / 2.0 + Vector2(0, -12)
+	sp.rotation = (to - from).angle()
+	sp.z_index = 91
+	sp.animation_finished.connect(sp.queue_free)
+	add_child(sp)
+	sp.play("play")
+
+func _spawn_fx_strip(entry: Dictionary, pos: Vector2, tint: Color = Color.WHITE) -> void:
+	var frames := SpellFx.make_frames(entry, false)
+	if frames == null:
+		return
+	var sc: float = float(entry.get("scale", 1.0))
+	var sp := AnimatedSprite2D.new()
+	sp.sprite_frames = frames
+	sp.animation = "play"
+	sp.scale = Vector2(sc, sc)
+	# On recentre l'effet sur son contenu réel (cx/cy = centre de l'image visible
+	# par rapport au centre de la case de la planche) pour qu'il tombe pile sur la
+	# case ciblée, quel que soit l'endroit où la planche dessine l'effet.
+	sp.position = pos - Vector2(float(entry.get("cx", 0.0)), float(entry.get("cy", 0.0))) * sc + FX_CELL_BIAS
+	sp.modulate = tint
+	sp.z_index = 90
+	sp.animation_finished.connect(sp.queue_free)
+	add_child(sp)
+	sp.play("play")
+
+func _spawn_fx_projectile(entry: Dictionary, from: Vector2, to: Vector2, duration: float) -> void:
+	var frames := SpellFx.make_frames(entry, true)
+	if frames == null:
+		return
+	var sc: float = float(entry.get("scale", 1.0))
+	var a: Vector2 = from + Vector2(0, -24)
+	var b: Vector2 = to + Vector2(0, -24)
+	var sp := AnimatedSprite2D.new()
+	sp.sprite_frames = frames
+	sp.animation = "play"
+	sp.scale = Vector2(sc, sc)
+	sp.position = a
+	sp.rotation = (b - a).angle()
+	sp.z_index = 92
+	add_child(sp)
+	sp.play("play")
+	var tw := create_tween()
+	tw.tween_property(sp, "position", b, duration)
+	tw.tween_callback(sp.queue_free)
+
+# Rectangle englobant toute la grille (coordonnées locales du HexGrid).
+func _fx_grid_rect() -> Rect2:
+	var minp := Vector2(INF, INF)
+	var maxp := Vector2(-INF, -INF)
+	for c in _cells.keys():
+		var p: Vector2 = axial_to_pixel(c)
+		minp = Vector2(minf(minp.x, p.x), minf(minp.y, p.y))
+		maxp = Vector2(maxf(maxp.x, p.x), maxf(maxp.y, p.y))
+	if minp.x == INF:
+		return Rect2(Vector2(-300, -200), Vector2(600, 400))
+	var margin := Vector2(hex_size * 1.5, hex_size * 1.5 * iso_squash)
+	return Rect2(minp - margin, (maxp - minp) + margin * 2.0)
+
+# Effet de terrain joué une fois, centré sur la grille (Équilibre parfait,
+# Balance de l'univers).
+func _spawn_terrain_fx(key: String, fps: float, tint: Color) -> void:
+	var entry: Dictionary = SpellFx.TERRAINS.get(key, {})
+	if entry.is_empty():
+		return
+	var frames := SpellFx.make_frames(entry, false, fps)
+	if frames == null:
+		return
+	var r: Rect2 = _fx_grid_rect()
+	var sc: float = minf(minf(r.size.x * 0.9 / float(entry["w"]), r.size.y * 1.3 / float(entry["h"])), 5.0)
+	var sp := AnimatedSprite2D.new()
+	sp.sprite_frames = frames
+	sp.animation = "play"
+	sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	sp.scale = Vector2(sc, sc)
+	sp.position = r.get_center()
+	sp.modulate = tint
+	sp.z_index = 80
+	sp.animation_finished.connect(sp.queue_free)
+	add_child(sp)
+	sp.play("play")
+
+# Voile de nuit (Noirceur) : reste tant que la nuit dure.
+func _start_night_fx() -> void:
+	_stop_night_fx()
+	var entry: Dictionary = SpellFx.TERRAINS.get("noirceur", {})
+	if entry.is_empty():
+		return
+	var frames := SpellFx.make_frames(entry, true, 2.5)
+	if frames == null:
+		return
+	var r: Rect2 = _fx_grid_rect()
+	var sp := AnimatedSprite2D.new()
+	sp.sprite_frames = frames
+	sp.animation = "play"
+	sp.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	sp.scale = Vector2(r.size.x * 1.15 / float(entry["w"]), r.size.y * 1.4 / float(entry["h"]))
+	sp.position = r.get_center()
+	sp.modulate = Color(1, 1, 1, 0)
+	sp.z_index = 40
+	add_child(sp)
+	sp.play("play")
+	create_tween().tween_property(sp, "modulate:a", 0.5, 1.5)
+	_night_fx = sp
+
+func _stop_night_fx() -> void:
+	if _night_fx != null and is_instance_valid(_night_fx):
+		var old := _night_fx
+		var tw := create_tween()
+		tw.tween_property(old, "modulate:a", 0.0, 1.0)
+		tw.tween_callback(old.queue_free)
+	_night_fx = null
+
+# Boucles à afficher sur une unité d'après son état actuel.
+func _fx_loop_wanted(u: CombatUnit) -> Array:
+	var out: Array = []
+	var has_light := false
+	var has_trap := false
+	var has_aspi := false
+	for e in u.active_effects:
+		var n: String = e.effect_name
+		if n.begins_with("Être de lumière"):
+			has_light = true
+		elif n.begins_with("Attrape lumière"):
+			has_trap = true
+		elif n.begins_with("Aspiration du néant"):
+			has_aspi = true
+	if has_light:
+		out.append({"id": "etre_de_lumiere", "key": "etre_de_lumiere", "dx": 0.0})
+	if has_trap:
+		out.append({"id": "attrape_lumiere", "key": "attrape_lumiere", "dx": 0.0})
+	if has_aspi:
+		out.append({"id": "aspiration_du_neant_aura", "key": "aspiration_du_neant_aura", "dx": 0.0})
+	if u.pending_spell != null and u.pending_spell.spell_name == "Aspiration du néant":
+		out.append({"id": "aspiration_du_neant_prep", "key": "aspiration_du_neant_prep", "dx": 0.0})
+	for sl in SpellFxClasses.STATE_LOOPS:
+		var key: String = String(sl["key"])
+		var exact: bool = key.begins_with("=")
+		if exact:
+			key = key.substr(1)
+		for e2 in u.active_effects:
+			var en: String = String(e2.effect_name).to_lower()
+			if (exact and en == key) or (not exact and en.contains(key)):
+				out.append({"id": String(sl["id"]), "key": String(sl["id"]), "dx": 0.0})
+				break
+	var stacks: int = mini(u.infection_stacks, 3)
+	for i in range(stacks):
+		out.append({"id": "infection_icone", "key": "infection_icone_%d" % i, "dx": (i - (stacks - 1) / 2.0) * 26.0})
+	return out
+
+func _make_fx_loop(u: CombatUnit, w: Dictionary) -> Dictionary:
+	var id: String = String(w["id"])
+	var entry: Dictionary = SpellFx.get_loop(id)
+	var layout: Dictionary = FX_LOOP_LAYOUT.get(id, {"offset": Vector2(0, float(entry.get("oy", 0.0))), "scale": float(entry.get("scale", 1.0)), "fps": 8.0})
+	var frames := SpellFx.make_frames(entry, true, float(layout["fps"])) if not entry.is_empty() else null
+	if frames == null:
+		return {"sprite": null}
+	var sp := AnimatedSprite2D.new()
+	sp.sprite_frames = frames
+	sp.animation = "play"
+	var sc: float = float(layout["scale"])
+	sp.scale = Vector2(sc, sc)
+	sp.z_index = 85
+	sp.modulate = Color(1, 1, 1, 1.0 if id == "infection_icone" else FX_LOOP_ALPHA)
+	sp.position = u.position + layout["offset"]
+	add_child(sp)
+	sp.play("play")
+	return {"sprite": sp, "unit": u, "offset": Vector2(layout["offset"]) + Vector2(float(w.get("dx", 0.0)), 0.0)}
+
+func _update_fx_loops() -> void:
+	var wanted := {}
+	for u in _all_units:
+		if not is_instance_valid(u) or u.current_hp <= 0:
+			continue
+		for w in _fx_loop_wanted(u):
+			var key := "%d|%s" % [u.get_instance_id(), String(w["key"])]
+			wanted[key] = true
+			if not _fx_loops.has(key):
+				_fx_loops[key] = _make_fx_loop(u, w)
+		# Plan parallèle : un lien lumineux entre les deux unités.
+		var p = u.parallel_partner
+		if p != null and is_instance_valid(p) and u.get_instance_id() < p.get_instance_id():
+			var lkey := "%d|%d|link" % [u.get_instance_id(), p.get_instance_id()]
+			wanted[lkey] = true
+			if not _fx_loops.has(lkey):
+				var entry: Dictionary = SpellFx.get_loop("plan_parallele")
+				var frames := SpellFx.make_frames(entry, true, 8.0) if not entry.is_empty() else null
+				if frames == null:
+					_fx_loops[lkey] = {"sprite": null}
+				else:
+					var sp := AnimatedSprite2D.new()
+					sp.sprite_frames = frames
+					sp.animation = "play"
+					sp.z_index = 85
+					sp.modulate = Color(1, 1, 1, FX_LOOP_ALPHA)
+					add_child(sp)
+					sp.play("play")
+					_fx_loops[lkey] = {"sprite": sp, "unit": u, "partner": p, "offset": Vector2(0, -16), "link_w": float(entry["w"])}
+	for key in _fx_loops.keys():
+		if wanted.has(key):
+			continue
+		var sp2 = _fx_loops[key].get("sprite")
+		if sp2 != null and is_instance_valid(sp2):
+			sp2.queue_free()
+		_fx_loops.erase(key)
+
+func _follow_fx_loops() -> void:
+	for d in _fx_loops.values():
+		var sp = d.get("sprite")
+		if sp == null or not is_instance_valid(sp):
+			continue
+		var u = d.get("unit")
+		if u == null or not is_instance_valid(u):
+			continue
+		if d.has("partner"):
+			var p = d["partner"]
+			if p == null or not is_instance_valid(p):
+				continue
+			var a: Vector2 = u.position + d["offset"]
+			var b: Vector2 = p.position + d["offset"]
+			sp.position = (a + b) / 2.0
+			sp.rotation = (b - a).angle()
+			sp.scale = Vector2(maxf(0.3, a.distance_to(b) / float(d["link_w"])), 1.0)
+		else:
+			sp.position = u.position + d["offset"]
+
+func _spawn_summon_fx(spell: Spell, coord: Vector2i) -> void:
+	var fx: Dictionary = SpellFx.get_fx(spell.spell_name)
+	if fx.has("impact"):
+		_spawn_fx_strip(fx["impact"], axial_to_pixel(coord))
 
 # Traite un clic pendant le mode ciblage : vérifie que la case est à
 # portée, construit la liste de cibles selon le mode du sort (voir
@@ -1758,6 +2102,8 @@ func _cast_summon_spell(caster: CombatUnit, spell: Spell, coord: Vector2i) -> vo
 		return
 
 	var is_delayed_resolution = caster.pending_spell == spell
+	if not (spell.cast_delay > 0 and not is_delayed_resolution):
+		_spawn_summon_fx(spell, coord)
 
 	if not is_delayed_resolution:
 		caster.record_action_taken(spell)
@@ -2035,6 +2381,12 @@ func _cast_spell(caster: CombatUnit, spell: Spell, targets: Array) -> void:
 			if ea_cost > 0:
 				spawn_floating_text(caster.position, "-%d %s" % [ea_cost, caster.get_resource_name()], Color(0.65, 0.45, 0.95))
 
+	# Animations du sort (projectile, impact, terrain) — voir SpellFx. Pas
+	# au premier temps d'une incantation différée : la cible n'est pas
+	# encore choisie, l'animation se joue à la résolution.
+	if not (spell.cast_delay > 0 and not is_delayed_resolution):
+		_play_spell_fx(caster, spell, targets)
+
 	# Capacités actives propres à une race (voir Race.grants_hobbit_*/
 	# grants_samurai_*) — résolution sur-mesure, indépendante du reste
 	# de cette fonction (dice_terms, effets à durée génériques...).
@@ -2246,6 +2598,7 @@ func _cast_spell(caster: CombatUnit, spell: Spell, targets: Array) -> void:
 	# saute directement à la résolution normale ci-dessous.
 	if spell.cast_delay > 0 and not is_delayed_resolution:
 		caster.start_channeling(spell)
+		_play_prep_fx(caster, spell)
 		spawn_floating_text(caster.position, "Incantation... (%d)" % spell.cast_delay, Color(0.7, 0.5, 0.95))
 		_log("%s commence à canaliser %s (%d tour(s))." % [caster.unit_name, spell.spell_name, spell.cast_delay])
 	elif spell.is_weapon_attack:
@@ -2406,6 +2759,7 @@ func _install_night(caster: CombatUnit, duration: int) -> void:
 				unit.add_status_effect(maitre_de_la_nuit)
 
 	spawn_floating_text(caster.position, "La nuit tombe...", Color(0.35, 0.3, 0.55))
+	_start_night_fx()
 	_log("%s installe la nuit sur le champ de bataille (%d tour(s))." % [caster.unit_name, duration])
 
 # Fin de la nuit (voir _install_night) : retire les 2 bonus de TOUT
@@ -2413,6 +2767,7 @@ func _install_night(caster: CombatUnit, duration: int) -> void:
 # individuelle — ces effets ont duration_remaining=-1, gérés ici).
 func _end_night() -> void:
 	is_night = false
+	_stop_night_fx()
 	_night_turns_remaining = 0
 	for unit in _all_units:
 		var before = unit.active_effects.size()
@@ -2462,6 +2817,7 @@ func _resolve_balance_univers(caster: CombatUnit, spell: Spell) -> void:
 			if healed > 0:
 				ally.current_hp += healed
 				spawn_floating_text(ally.position, "+%d" % healed, Color(0.35, 0.9, 0.5))
+		_spawn_terrain_fx("equilibre_parfait", 5.0, Color(0.55, 1.0, 0.65))
 		_log("%s invoque la balance de l'univers : soin (%d)." % [caster.unit_name, roll])
 	else:
 		for enemy in _get_opposing_team(caster):
@@ -2469,6 +2825,7 @@ func _resolve_balance_univers(caster: CombatUnit, spell: Spell) -> void:
 				continue
 			enemy.take_damage(roll)
 			spawn_floating_text(enemy.position, "-%d" % roll, Color(0.95, 0.3, 0.3))
+		_spawn_terrain_fx("equilibre_parfait", 5.0, Color(1.0, 0.45, 0.45))
 		_log("%s invoque la balance de l'univers : dégâts (%d)." % [caster.unit_name, roll])
 	caster.balance_next_is_damage = not caster.balance_next_is_damage
 
@@ -2560,6 +2917,7 @@ func _resolve_ev_cost_spell(caster: CombatUnit, spell: Spell, targets: Array, x:
 			var amount = dice_roll + bonus_value
 			if heal_is_critical:
 				amount *= 2
+			amount += caster.get_spell_damage_bonus()  # Bonus d'Intelligence aux soins.
 			var actual = min(amount, target.max_hp - target.current_hp)
 			target.current_hp += actual
 			spawn_floating_text(target.position, "+%d" % actual, Color(0.3, 0.9, 0.4))
@@ -2668,6 +3026,7 @@ func _resolve_ev_cost_spell(caster: CombatUnit, spell: Spell, targets: Array, x:
 		var damage = dice_roll + bonus_value
 		if target_crit:
 			damage *= 2
+		damage += caster.get_spell_damage_bonus()  # Bonus d'Intelligence aux dégâts de sort.
 
 		var relevant_armor = target.magic_armor_value if spell.spell_type == Spell.SpellType.PSYCHIC else target.armor_value
 		damage = max(0, damage - relevant_armor)
@@ -2868,6 +3227,9 @@ func _resolve_weapon_attack(caster: CombatUnit, spell: Spell, target: CombatUnit
 	var effective_damage = spell.source_weapon.roll_damage() + spell.flat_damage_bonus
 	if spell.is_melee_range():
 		effective_damage += caster.get_melee_damage_bonus()
+	# Pistolet des nains : +2 dégâts au contact (1D+7 au lieu de 1D+5).
+	if caster.traits.has("point_blank_bonus") and hex_distance(caster.hex_coord, target.hex_coord) <= 1:
+		effective_damage += int(caster.traits["point_blank_bonus"])
 
 	# Bonus de dégâts d'arme temporaire (Zéphir, Poings de terre,
 	# Enchantement...) — voir StatusEffect.bonus_weapon_dice_*.
@@ -3428,6 +3790,16 @@ func _apply_on_hit_traits(caster: CombatUnit, target: CombatUnit, is_critical: b
 	if caster.traits.is_empty() or not is_instance_valid(target) or target.current_hp <= 0:
 		return
 
+	# Carreau d'arbalète : la cible perd de l'esquive pendant 2 tours.
+	var esq_malus: int = int(caster.traits.get("on_hit_esq", 0))
+	if esq_malus > 0:
+		var esq_fx := StatusEffect.new()
+		esq_fx.effect_name = "Esquive réduite"
+		esq_fx.bonus_adresse = -esq_malus
+		esq_fx.duration_remaining = 2
+		target.add_status_effect(esq_fx)
+		spawn_floating_text(target.position, "ESQ -%d" % esq_malus, Color(0.5, 0.8, 0.95))
+
 	# Griffe paralysante (Goule) : test de Force, sinon des tours perdus.
 	var paralyze: Dictionary = caster.traits.get("paralyze", {})
 	if not paralyze.is_empty() and randf() < float(paralyze.get("chance", 1.0)):
@@ -3832,6 +4204,8 @@ func build_unit(team: int, template_name: String, courage_override: int = -1) ->
 	if courage_override >= 0:
 		unit.base_courage = courage_override
 
+	EnemySprites.apply(unit, template_name)  # Vrai sprite (ennemi, invocation ou race) s'il existe.
+
 	return unit
 
 # Place une unité déjà construite (via build_unit) sur une case de la
@@ -4055,6 +4429,20 @@ func _build_tower_unit(index: int) -> CombatUnit:
 	unit.off_hand_weapon = null
 	unit.inventory_arrows = []
 	unit.inventory_potions = []
+	# Consommables emportés (achetés au camp) : le "uid" retrouve l'entrée à retirer
+	# quand la potion est bue (voir TowerManager.consume_potion_by_uid).
+	for potion_data in TowerManager.team[index].potions_data:
+		var carried: Potion = ShopGenerator.build_potion_from_data(potion_data)
+		if carried != null:
+			carried.set_meta("tower_potion_uid", int(potion_data.get("uid", -1)))
+			unit.inventory_potions.append(carried)
+	# Munitions en stock : même objet Arrow pendant tout le combat (voir
+	# TurnManager._finish_tower_floor pour le décompte de fin de combat).
+	for arrow_entry in TowerManager.team[index].arrows_data:
+		var carried_arrow: Arrow = ShopGenerator.build_arrow_from_data(arrow_entry)
+		carried_arrow.quantity = int(arrow_entry.get("quantity", 0))
+		if carried_arrow.quantity > 0:
+			unit.inventory_arrows.append(carried_arrow)
 	unit.inventory_weapons = []
 	for spare in TowerManager.team[index].spare_weapons:  # Armes de réserve achetées à la création.
 		unit.inventory_weapons.append(spare.duplicate())
@@ -4083,6 +4471,7 @@ func _build_tower_unit(index: int) -> CombatUnit:
 		unit.equipped_accessories.append(accessory.duplicate())
 
 	unit.equipped_race = RaceDatabase.build(character.race_name)
+	RaceSprites.apply(unit, character.race_name)  # Sprite de la race (l'Humain garde le provisoire).
 	unit.queue_redraw()
 	var chain: Array = TowerManager.get_metier_chain_codes(index)  # niveau 1 -> le plus avancé
 	if not chain.is_empty():
@@ -4099,6 +4488,8 @@ func _build_tower_unit(index: int) -> CombatUnit:
 # Construit un ennemi de la Tour d'après son gabarit (UnitDatabase, ou
 # TowerData.ENEMIES). Au-delà du dernier étage défini, ses PV et ses dégâts
 # augmentent (voir TowerFloors.get_stat_multiplier).
+const TOWER_ENEMY_EA: int = 20
+
 func _build_tower_enemy(template_name: String, floor_number: int) -> CombatUnit:
 	var unit = build_unit(CombatUnit.Team.ENEMY, template_name)
 	var template: Dictionary = UnitDatabase.get_base_stats(template_name)
@@ -4115,8 +4506,31 @@ func _build_tower_enemy(template_name: String, floor_number: int) -> CombatUnit:
 	for set_id in template.get("spell_sets", []):
 		for set_spell in TowerPoc.build_spell_set(str(set_id)):
 			unit.spells.append(set_spell)
+	# Variantes d'équipement : tirage unique par ennemi (ex. 1 chance sur 4 d'être archer).
+	for variant in template.get("variants", []):
+		if randf() < float(variant.get("chance", 0.0)):
+			var wd: Dictionary = variant.get("weapon", {})
+			if not wd.is_empty():
+				var vw := Weapon.new()
+				vw.weapon_name = str(wd.get("name", "Arme"))
+				vw.damage = int(wd.get("damage", 10))
+				vw.dice_count = int(wd.get("dice_count", 0))
+				vw.dice_modifier = int(wd.get("dice_modifier", 0))
+				vw.weapon_type = Weapon.WeaponType.RANGED if str(wd.get("weapon_type", "melee")) == "ranged" else Weapon.WeaponType.MELEE
+				vw.min_range = int(wd.get("min_range", 1))
+				vw.max_range = int(wd.get("max_range", 1))
+				unit.equipped_weapon = vw
+			unit.set_meta("variant_traits", Dictionary(variant.get("traits", {})))
+			break
 	unit.set_meta("tower_xp", int(template.get("xp", 0)))
+	# Simplification : tous les ennemis de la Tour disposent de 20 EA (mana).
+	unit.base_max_ea = TOWER_ENEMY_EA
+	unit.max_ea = TOWER_ENEMY_EA
+	unit.current_ea = TOWER_ENEMY_EA
 	unit.traits = Dictionary(template.get("traits", {})).duplicate(true)
+	if unit.has_meta("variant_traits"):
+		for trait_key in unit.get_meta("variant_traits"):
+			unit.traits[trait_key] = unit.get_meta("variant_traits")[trait_key]
 
 	# Armure naturelle : un ennemi n'a pas d'armure à acheter, juste un total de PR.
 	var natural_armor: int = int(template.get("armor", 0))

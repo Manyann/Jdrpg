@@ -163,6 +163,21 @@ class TowerCharacter:
 	var equipped_armor_data: Dictionary = {}
 	var equipped_accessories_data: Array = []
 
+	## Consommables emportés (potions) : entrées de catalogue + "uid" unique.
+	## Ils partent au combat dans l'inventaire ; un consommable utilisé (en combat
+	## ou au camp) est retiré d'ici pour de bon.
+	var potions_data: Array = []
+
+	## Munitions (flèches / carreaux) en stock : une entrée par type, entrée de
+	## catalogue + "quantity". Les tirs les consomment ; en fin de combat une
+	## partie est récupérée (voir TowerManager.update_arrows_after_combat).
+	var arrows_data: Array = []
+
+	## Instantané pris à l'arrivée au camp : ce qui est DÉJÀ validé et ne peut plus
+	## être repris (caractéristiques réparties, métiers choisis). Vide hors camp.
+	var camp_stat_points: Dictionary = {}
+	var camp_metiers: Array = []
+
 	func get_current_metier_code() -> String:
 		if metier_code_l10 != "":
 			return metier_code_l10
@@ -202,6 +217,8 @@ func reset() -> void:
 	gold = STARTING_GOLD
 	equipment_notice = ""
 	run_active = false  # Revenir à l'écran de création abandonne toute ascension en cours.
+	in_camp = false
+	camp_notes = {}
 
 # ---------- Gestion de l'équipe ----------
 
@@ -603,6 +620,8 @@ func get_stat_decrease_block_reason(index: int, stat: String) -> String:
 	if index < 0 or index >= team.size():
 		return "Personnage introuvable"
 	var c = team[index]
+	if in_camp and int(c.stat_points.get(stat, 0)) <= int(c.camp_stat_points.get(stat, 0)):
+		return "Points déjà validés : seuls les points gagnés à ce camp peuvent être repris."
 	if int(c.stat_points.get(stat, 0)) <= 0:
 		var floor_value = get_race_stat_floor(c.race_name, stat)
 		if floor_value > 0:
@@ -823,6 +842,8 @@ func get_evolution_options(index: int, threshold: int) -> Array:
 func get_set_metier_block_reason(index: int, threshold: int, code: String) -> String:
 	if index < 0 or index >= team.size():
 		return ""
+	if is_metier_locked(index, threshold):
+		return "Ce métier est déjà validé."
 	var c = team[index]
 	# Filière résultante : paliers avant `threshold` inchangés, le nouveau
 	# code, et plus rien au-dessus (voir set_metier).
@@ -941,6 +962,16 @@ func is_team_ready() -> bool:
 			return false
 	return true
 
+# Prête à quitter le camp : chacun a son équipement obligatoire (le budget de
+# création, lui, n'a plus de sens en cours d'ascension).
+func is_camp_ready() -> bool:
+	if team.is_empty():
+		return false
+	for i in range(team.size()):
+		if not is_character_complete(i) or get_stat_points_unspent(i) < 0:
+			return false
+	return true
+
 # ---------- Équipement ----------
 
 # Type d'objet (clé "weapons" / "armors" / "accessories") de `item`.
@@ -967,19 +998,22 @@ func get_slot_refund(index: int, kind: String, data: Dictionary = {}, hand: Stri
 	if index < 0 or index >= team.size():
 		return 0
 	var c = team[index]
+	var refund: int = 0
 	match kind:
 		"weapons":
 			if hand == "off_hand":
-				return c.equipped_off_hand.price if c.equipped_off_hand != null else 0
-			return c.equipped_weapon.price if c.equipped_weapon != null else 0
+				refund = c.equipped_off_hand.price if c.equipped_off_hand != null else 0
+			else:
+				refund = c.equipped_weapon.price if c.equipped_weapon != null else 0
 		"armors":
 			var piece_slot: String = EquipmentRules.get_armor_slot(data)
 			if piece_slot != "" and c.equipped_armor.has(piece_slot):
-				return c.equipped_armor[piece_slot].price
+				refund = c.equipped_armor[piece_slot].price
 		"accessories":
 			if c.equipped_accessories.size() >= 2 and c.equipped_accessories[0] != null:
-				return c.equipped_accessories[0].price
-	return 0
+				refund = c.equipped_accessories[0].price
+	# Au camp, la revente se fait avec une décote (SELL_PERCENT) ; à la création, plein tarif.
+	return _sale_value(refund) if in_camp else refund
 
 # Vrai si le personnage `index` peut s'offrir un objet de `price` PO de ce
 # type, EN COMPTANT la revente de ce qu'il remplace (un échange de 500 PO
@@ -1051,15 +1085,86 @@ func buy_spare_weapon(index: int, item, data: Dictionary) -> bool:
 
 # Revend (plein tarif) l'arme de réserve n° `spare_index`.
 func sell_spare_weapon(index: int, spare_index: int) -> bool:
+	if in_camp and not camp_full:
+		return false
 	if index < 0 or index >= team.size():
 		return false
 	var c = team[index]
 	if spare_index < 0 or spare_index >= c.spare_weapons.size():
 		return false
-	gold += c.spare_weapons[spare_index].price
+	gold += _sale_value(c.spare_weapons[spare_index].price) if in_camp else c.spare_weapons[spare_index].price
 	c.spare_weapons.remove_at(spare_index)
 	c.spare_weapons_data.remove_at(spare_index)
 	return true
+
+# ---------- Gestion des armes sans achat (entre deux combats) ----------
+
+# Pourquoi l'arme de réserve n° `spare_index` ne peut pas aller dans la main
+# `hand` ("main" | "off") ; "" = possible.
+func get_spare_equip_reason(index: int, spare_index: int, hand: String) -> String:
+	if index < 0 or index >= team.size():
+		return "Personnage introuvable"
+	var c = team[index]
+	if spare_index < 0 or spare_index >= c.spare_weapons.size():
+		return "Arme introuvable"
+	var data: Dictionary = c.spare_weapons_data[spare_index]
+	var reason: String = get_equipment_block_reason(index, "weapons", data)
+	if reason != "":
+		return reason
+	if hand == "off":
+		if not can_dual_wield(index):
+			return "Pas de seconde main"
+		return get_off_hand_block_reason(index, data)
+	return ""
+
+# Équipe l'arme de réserve dans la main demandée ; l'arme qui s'y trouvait
+# prend sa place en réserve. Une arme à 2 mains range la seconde arme.
+func equip_spare_weapon(index: int, spare_index: int, hand: String) -> String:
+	var reason: String = get_spare_equip_reason(index, spare_index, hand)
+	if reason != "":
+		return reason
+	var c = team[index]
+	var w = c.spare_weapons[spare_index]
+	var d: Dictionary = c.spare_weapons_data[spare_index]
+	c.spare_weapons.remove_at(spare_index)
+	c.spare_weapons_data.remove_at(spare_index)
+	if hand == "off":
+		if c.equipped_off_hand != null:
+			c.spare_weapons.append(c.equipped_off_hand)
+			c.spare_weapons_data.append(c.equipped_off_hand_data)
+		c.equipped_off_hand = w
+		c.equipped_off_hand_data = d
+	else:
+		if c.equipped_weapon != null:
+			c.spare_weapons.append(c.equipped_weapon)
+			c.spare_weapons_data.append(c.equipped_weapon_data)
+		c.equipped_weapon = w
+		c.equipped_weapon_data = d
+		if c.equipped_off_hand != null and _off_hand_keep_reason(index) != "":
+			c.spare_weapons.append(c.equipped_off_hand)
+			c.spare_weapons_data.append(c.equipped_off_hand_data)
+			c.equipped_off_hand = null
+			c.equipped_off_hand_data = {}
+	return ""
+
+# Range l'arme tenue dans la main demandée en réserve.
+func stow_weapon(index: int, hand: String) -> void:
+	if index < 0 or index >= team.size():
+		return
+	var c = team[index]
+	if hand == "off":
+		if c.equipped_off_hand != null:
+			c.spare_weapons.append(c.equipped_off_hand)
+			c.spare_weapons_data.append(c.equipped_off_hand_data)
+			c.equipped_off_hand = null
+			c.equipped_off_hand_data = {}
+	elif c.equipped_weapon != null:
+		c.spare_weapons.append(c.equipped_weapon)
+		c.spare_weapons_data.append(c.equipped_weapon_data)
+		c.equipped_weapon = null
+		c.equipped_weapon_data = {}
+		if c.equipped_off_hand != null and _off_hand_keep_reason(index) != "":
+			stow_weapon(index, "off")
 
 # ---------- Seconde arme (Ambidextrie) ----------
 #
@@ -1399,6 +1504,46 @@ func get_unmapped_equipment_restrictions() -> Array:
 ## WorldManager.combat_scene_path, qui donne la scène de combat).
 var team_select_scene_path: String = "res://scenes/tower_team_select.tscn"
 
+# Cherche récursivement un fichier par nom dans le projet.
+func _find_project_file(dir_path: String, file_name: String) -> String:
+	var dir := DirAccess.open(dir_path)
+	if dir == null:
+		return ""
+	for sub in dir.get_directories():
+		if sub.begins_with(".") or sub == "addons":
+			continue
+		var found: String = _find_project_file(dir_path.path_join(sub), file_name)
+		if found != "":
+			return found
+	for f in dir.get_files():
+		if f == file_name or f == file_name + ".remap":
+			return dir_path.path_join(file_name)
+	return ""
+
+# Change de scène vers l'écran d'équipe / de camp, même si son fichier n'est
+# pas au chemin par défaut (recherche dans le projet, sinon construit l'écran
+# depuis son script). Renvoie un code d'erreur Godot.
+func _goto_team_select() -> int:
+	if ResourceLoader.exists(team_select_scene_path):
+		return get_tree().change_scene_to_file(team_select_scene_path)
+	# Noms de scène possibles pour l'écran d'équipe (celui du projet : tower.tscn).
+	for scene_name in ["tower_team_select.tscn", "tower.tscn"]:
+		var found: String = _find_project_file("res://", scene_name)
+		if found != "":
+			team_select_scene_path = found
+			return get_tree().change_scene_to_file(found)
+	var script_path: String = _find_project_file("res://", "tower_team_select.gd")
+	if script_path != "":
+		var root := Control.new()
+		root.set_script(load(script_path))
+		root.name = "TowerTeamSelect"
+		var packed := PackedScene.new()
+		if packed.pack(root) == OK:
+			root.free()
+			return get_tree().change_scene_to_packed(packed)
+		root.free()
+	return ERR_FILE_NOT_FOUND
+
 ## Valeurs de départ d'un aventurier EN COMBAT : la création d'équipe ne fixe
 ## que les 6 caractéristiques, pas ces chiffres. Ce sont les valeurs par
 ## défaut d'une CombatUnit. À AJUSTER pour l'équilibrage (PV, EA, PM, AT, PRD
@@ -1416,10 +1561,26 @@ const DEFAULT_PRETRE_ORDER: String = "Ordre de l'harmonie"
 ## Récupération entre deux étages (PROVISOIRE, à valider) : tout le monde
 ## repart en pleine forme, y compris les aventuriers tombés. La difficulté
 ## vient donc des ennemis, pas de l'usure.
-const SURVIVOR_HEAL_PERCENT: int = 100   # PV rendus aux survivants (en % de leur max)
-const EA_RESTORE_PERCENT: int = 100      # EA rendue aux survivants (en % de leur max)
-const REVIVE_DEAD: bool = true           # false : un aventurier tombé est perdu pour le reste de l'ascension
-const REVIVED_HP_PERCENT: int = 100      # PV d'un aventurier ramené à la vie
+const SURVIVOR_HEAL_PERCENT: int = 0     # PV rendus aux survivants entre deux étages : 0 = la vie est CONSERVÉE
+const EA_RESTORE_PERCENT: int = 0        # EA rendue entre deux étages : 0 = la mana est CONSERVÉE
+const REVIVE_DEAD: bool = false          # false : un aventurier tombé reste à terre jusqu'au prochain camp
+const REVIVED_HP_PERCENT: int = 100      # (utilisé seulement si REVIVE_DEAD = true)
+
+# ---------- Camp (tous les CAMP_EVERY_N_FLOORS étages) ----------
+const CAMP_EVERY_N_FLOORS: int = 5
+## Ce que rend la revente d'un objet au camp (en % de son prix).
+const SELL_PERCENT: int = 50
+## Aventuriers tombés : ramenés au camp avec ce % de leurs PV et de leur EA.
+const CAMP_REVIVE_PERCENT: int = 25
+
+## XP nécessaire pour passer de `level` au niveau suivant (PROVISOIRE, même
+## barème que WorldManager : niveau × 100). 0 au niveau maximum.
+func xp_to_next_level(level: int) -> int:
+	return 0 if level >= MAX_LEVEL else level * 100
+
+var in_camp: bool = false
+## Par index d'aventurier : textes affichés au camp (niveau gagné, etc.).
+var camp_notes: Dictionary = {}
 
 ## Placement des aventuriers au début de chaque étage. false : le joueur les
 ## pose lui-même, un par un, dans sa zone (les ennemis, eux, sont toujours
@@ -1429,6 +1590,13 @@ const AUTO_PLACE_PLAYER_UNITS: bool = false
 var run_active: bool = false
 var current_floor: int = 1
 var floors_cleared: int = 0
+## Aventuriers tombés pendant l'ascension : comptés à la fin d'un combat
+## (un allié ressuscité avant la fin ne compte pas).
+var deaths: int = 0
+var last_run_deaths: int = -1
+## Vrai au camp complet (étages 5, 10...) ; faux dans la pause entre deux
+## combats (potions et équipement seulement, ni achat ni vente).
+var camp_full: bool = true
 
 ## Étages franchis lors de la DERNIÈRE ascension terminée (-1 : aucune).
 ## Conservé quand on revient à l'écran de création, pour l'afficher.
@@ -1564,10 +1732,15 @@ func start_run() -> String:
 		return "Ennemis inconnus dans les étages : %s." % ", ".join(unknown)
 
 	run_active = true
+	in_camp = false
+	camp_notes = {}
 	current_floor = 1
 	floors_cleared = 0
+	deaths = 0
 	for c in team:
 		c.xp = 0
+		c.camp_stat_points = {}
+		c.camp_metiers = []
 	_run_state = {}
 	for i in range(team.size()):
 		_run_state[i] = {"alive": true, "hp": 1.0, "ea": 1.0}
@@ -1625,11 +1798,8 @@ func finish_floor(result: String, survivors: Array) -> void:
 	for fighter in get_fighting_indices():
 		team[int(fighter)].xp += gained_xp
 	_update_run_state_after_victory(survivors)
-	current_floor += 1
-	var error: String = _enter_current_floor()
-	if error != "":
-		push_warning(error)
-		_end_run()
+	# Tous les CAMP_EVERY_N_FLOORS étages : écran de camp avant de continuer.
+	_enter_camp(current_floor % CAMP_EVERY_N_FLOORS == 0)
 
 # Ce avec quoi chaque aventurier aborde l'étage suivant.
 func _update_run_state_after_victory(survivors: Array) -> void:
@@ -1649,20 +1819,305 @@ func _update_run_state_after_victory(survivors: Array) -> void:
 				"ea": minf(1.0, ea_fraction + EA_RESTORE_PERCENT / 100.0),
 			}
 		elif state["alive"]:
-			# Tombé pendant cet étage.
+			# Tombé pendant cet étage (et pas ressuscité depuis).
+			deaths += 1
 			if REVIVE_DEAD:
 				state = {"alive": true, "hp": REVIVED_HP_PERCENT / 100.0, "ea": EA_RESTORE_PERCENT / 100.0}
 			else:
 				state = {"alive": false, "hp": 0.0, "ea": 0.0}
 		_run_state[i] = state
 
+
+# ---------- Camp ----------
+#
+# Après chaque étage multiple de CAMP_EVERY_N_FLOORS : écran principal (le même
+# que la création d'équipe, en « mode camp »). On y voit l'état de l'équipe, on
+# peut acheter/vendre, répartir les points d'un niveau gagné, choisir un nouveau
+# métier, et consommer ses consommables. « Continuer » lance l'étage suivant.
+
+func _enter_camp(full: bool = true) -> void:
+	in_camp = true
+	camp_full = full
+	camp_notes = {}
+	for i in range(team.size()):
+		var c = team[i]
+		# Aventurier tombé : ramené à la vie (camp complet seulement).
+		var state: Dictionary = _run_state.get(i, {"alive": true, "hp": 1.0, "ea": 1.0})
+		if full and not bool(state["alive"]):
+			_run_state[i] = {"alive": true, "hp": CAMP_REVIVE_PERCENT / 100.0, "ea": CAMP_REVIVE_PERCENT / 100.0}
+			_add_camp_note(i, "Ramené à la vie (%d %% de PV et d'EA)." % CAMP_REVIVE_PERCENT)
+		if full:
+			_apply_level_ups(i)
+		# Ce qui est déjà validé ne se reprend plus.
+		c.camp_stat_points = c.stat_points.duplicate()
+		c.camp_metiers = [c.metier_code_l1, c.metier_code_l4, c.metier_code_l7, c.metier_code_l10]
+	autosave()
+	var error: int = _goto_team_select()
+	if error != OK:
+		push_warning("TowerManager: impossible de charger '%s' (erreur %d)." % [team_select_scene_path, error])
+		in_camp = false
+		_end_run()
+
+func _add_camp_note(index: int, text: String) -> void:
+	if not camp_notes.has(index):
+		camp_notes[index] = []
+	camp_notes[index].append(text)
+
+# Convertit l'XP gagnée en niveaux (plusieurs d'un coup si besoin) et note ce
+# que chaque niveau apporte.
+func _apply_level_ups(index: int) -> void:
+	var c = team[index]
+	while c.level < MAX_LEVEL and c.xp >= xp_to_next_level(c.level):
+		c.xp -= xp_to_next_level(c.level)
+		var old_level: int = c.level
+		c.level += 1
+		var parts: Array = ["Niveau %d atteint !" % c.level]
+		var gained_points: int = get_level_bonus_points(c.level) - get_level_bonus_points(old_level)
+		if gained_points > 0:
+			parts.append("+%d point(s) de caractéristique." % gained_points)
+		if [4, 7, 10].has(c.level):
+			parts.append("Nouveau métier à choisir (niveau %d)." % c.level)
+		_add_camp_note(index, " ".join(parts))
+
+# Quitte le camp : étage suivant.
+func leave_camp() -> String:
+	if not in_camp:
+		return ""
+	if not is_camp_ready():
+		for i in range(team.size()):
+			var why: String = get_incomplete_reason(i)
+			if why != "":
+				return "%s : %s." % [team[i].character_name, why]
+		return "L'équipe n'est pas prête."
+	in_camp = false
+	camp_notes = {}
+	for c in team:
+		c.camp_stat_points = {}
+		c.camp_metiers = []
+	current_floor += 1
+	var error: String = _enter_current_floor()
+	if error != "":
+		push_warning(error)
+		_end_run()
+	return error
+
+# Vrai si le choix de métier du palier est déjà validé (verrouillé) au camp.
+func is_metier_locked(index: int, threshold: int) -> bool:
+	if not in_camp or index < 0 or index >= team.size():
+		return false
+	var c = team[index]
+	var tiers: Array = [1, 4, 7, 10]
+	var i: int = tiers.find(threshold)
+	return i >= 0 and i < c.camp_metiers.size() and str(c.camp_metiers[i]) != ""
+
+# ---------- PV / EA courants (conservés d'un étage à l'autre) ----------
+
+func get_carried_fractions(index: int) -> Dictionary:
+	return _run_state.get(index, {"alive": true, "hp": 1.0, "ea": 1.0})
+
+# ---------- Consommables ----------
+
+var _next_potion_uid: int = 1
+
+# Potions du catalogue qu'on peut acheter : celles qui rendent des PV ou de
+# l'EA et ont un prix.
+func get_shop_potions() -> Array:
+	var result: Array = []
+	for data in PotionCatalog.ITEMS:
+		if not bool(data.get("functional", false)):
+			continue
+		if int(data.get("price", 0)) <= 0:
+			continue
+		if not (data.has("heal_amount") or data.has("mana_amount")):
+			continue
+		result.append(data)
+	return result
+
+func buy_potion(index: int, data: Dictionary) -> bool:
+	if in_camp and not camp_full:
+		return false
+	if index < 0 or index >= team.size():
+		return false
+	var price: int = int(data.get("price", 0))
+	if gold < price:
+		return false
+	var entry: Dictionary = data.duplicate(true)
+	entry["uid"] = _next_potion_uid
+	_next_potion_uid += 1
+	team[index].potions_data.append(entry)
+	gold -= price
+	return true
+
+func sell_potion(index: int, potion_index: int) -> void:
+	if in_camp and not camp_full:
+		return
+	if index < 0 or index >= team.size():
+		return
+	var c = team[index]
+	if potion_index < 0 or potion_index >= c.potions_data.size():
+		return
+	gold += int(int(c.potions_data[potion_index].get("price", 0)) * SELL_PERCENT / 100.0)
+	c.potions_data.remove_at(potion_index)
+
+# Retire un consommable utilisé en combat (voir TurnManager._use_inventory_potion).
+func consume_potion_by_uid(index: int, uid: int) -> void:
+	if index < 0 or index >= team.size():
+		return
+	var c = team[index]
+	for i in range(c.potions_data.size()):
+		if int(c.potions_data[i].get("uid", -1)) == uid:
+			c.potions_data.remove_at(i)
+			return
+
+# Boit une potion au camp. `max_hp` / `max_ea` : maximums réels de l'aventurier
+# (équipement compris), fournis par l'écran. Renvoie le texte du résultat.
+func use_potion_at_camp(index: int, potion_index: int, max_hp: int, max_ea: int) -> String:
+	if index < 0 or index >= team.size():
+		return ""
+	var c = team[index]
+	if potion_index < 0 or potion_index >= c.potions_data.size():
+		return ""
+	var data: Dictionary = c.potions_data[potion_index]
+	var state: Dictionary = _run_state.get(index, {"alive": true, "hp": 1.0, "ea": 1.0})
+	var text := ""
+	if data.has("heal_amount"):
+		var cur: int = int(round(max_hp * float(state["hp"])))
+		var gained: int = mini(int(data["heal_amount"]), max_hp - cur)
+		if gained <= 0:
+			return "PV déjà au maximum."
+		state["hp"] = float(cur + gained) / maxf(1.0, float(max_hp))
+		text = "+%d PV" % gained
+	elif data.has("mana_amount"):
+		if max_ea <= 0:
+			return "Pas d'EA."
+		var cur_ea: int = int(round(max_ea * float(state["ea"])))
+		var gained_ea: int = mini(int(data["mana_amount"]), max_ea - cur_ea)
+		if gained_ea <= 0:
+			return "EA déjà au maximum."
+		state["ea"] = float(cur_ea + gained_ea) / maxf(1.0, float(max_ea))
+		text = "+%d EA" % gained_ea
+	else:
+		return ""
+	_run_state[index] = state
+	c.potions_data.remove_at(potion_index)
+	return text
+
+# ---------- Munitions ----------
+
+const ARROW_LOT_SIZE: int = 5
+const ARROW_RECOVER_CHANCE: float = 0.5  # Flèche ordinaire tirée : chance d'être récupérée.
+
+# Munitions du catalogue qu'on peut acheter (par lot de ARROW_LOT_SIZE).
+func get_shop_arrows() -> Array:
+	var result: Array = []
+	for data in ArrowCatalog.ITEMS:
+		if int(data.get("price", 0)) > 0:
+			result.append(data)
+	return result
+
+func get_arrow_stock(index: int, arrow_name: String) -> int:
+	if index < 0 or index >= team.size():
+		return 0
+	for entry in team[index].arrows_data:
+		if str(entry.get("name", "")) == arrow_name:
+			return int(entry.get("quantity", 0))
+	return 0
+
+func buy_arrow_lot(index: int, data: Dictionary) -> bool:
+	if index < 0 or index >= team.size():
+		return false
+	if in_camp and not camp_full:
+		return false
+	var price: int = int(data.get("price", 0))
+	if gold < price:
+		return false
+	var c = team[index]
+	var found := false
+	for entry in c.arrows_data:
+		if str(entry.get("name", "")) == str(data.get("name", "")):
+			entry["quantity"] = int(entry.get("quantity", 0)) + ARROW_LOT_SIZE
+			found = true
+			break
+	if not found:
+		var fresh: Dictionary = data.duplicate(true)
+		fresh["quantity"] = ARROW_LOT_SIZE
+		c.arrows_data.append(fresh)
+	gold -= price
+	return true
+
+# Fin de combat : `remaining` = [{"name", "quantity"}] (ce qui reste au carquois).
+# Chaque flèche tirée est récupérée avec 50 % de chance, 100 % pour celles
+# à effet « recover » (renforcées).
+func update_arrows_after_combat(index: int, remaining: Array) -> void:
+	if index < 0 or index >= team.size():
+		return
+	var left: Dictionary = {}
+	for r in remaining:
+		left[str(r["name"])] = int(r["quantity"])
+	var c = team[index]
+	for i in range(c.arrows_data.size() - 1, -1, -1):
+		var entry: Dictionary = c.arrows_data[i]
+		var before: int = int(entry.get("quantity", 0))
+		var after: int = mini(before, int(left.get(str(entry.get("name", "")), before)))
+		var fired: int = before - after
+		var recovered := 0
+		if str(entry.get("effect", "")) == "recover":
+			recovered = fired
+		else:
+			for _n in range(fired):
+				if randf() < ARROW_RECOVER_CHANCE:
+					recovered += 1
+		entry["quantity"] = after + recovered
+		if int(entry["quantity"]) <= 0:
+			c.arrows_data.remove_at(i)
+
+# ---------- Revente (camp) ----------
+
+func _sale_value(price: int) -> int:
+	return int(price * SELL_PERCENT / 100.0)
+
+# Vend l'objet équipé : kind = "weapon" | "off_hand" | "armor" | "accessory" ;
+# key = emplacement d'armure (str) ou index d'accessoire (int).
+func sell_equipped(index: int, kind: String, key = null) -> void:
+	if in_camp and not camp_full:
+		return
+	if index < 0 or index >= team.size():
+		return
+	var c = team[index]
+	match kind:
+		"weapon":
+			if c.equipped_weapon != null:
+				gold += _sale_value(c.equipped_weapon.price)
+				c.equipped_weapon = null
+				c.equipped_weapon_data = {}
+		"off_hand":
+			if c.equipped_off_hand != null:
+				gold += _sale_value(c.equipped_off_hand.price)
+				c.equipped_off_hand = null
+				c.equipped_off_hand_data = {}
+		"armor":
+			if c.equipped_armor.get(key) != null:
+				gold += _sale_value(c.equipped_armor[key].price)
+				c.equipped_armor.erase(key)
+				c.equipped_armor_data.erase(key)
+		"accessory":
+			var i: int = int(key)
+			if i >= 0 and i < c.equipped_accessories.size() and c.equipped_accessories[i] != null:
+				gold += _sale_value(c.equipped_accessories[i].price)
+				c.equipped_accessories.remove_at(i)
+				if i < c.equipped_accessories_data.size():
+					c.equipped_accessories_data.remove_at(i)
+	enforce_equipment_rules(index)
+
 # Termine l'ascension et retourne à l'écran de création d'équipe.
 func _end_run() -> void:
 	last_run_floors_cleared = floors_cleared
+	last_run_deaths = deaths
 	run_active = false
+	in_camp = false
 	if DELETE_AUTOSAVE_ON_RUN_END:
 		TowerSave.delete(TowerSave.AUTO_SLOT)  # Ascension terminée : plus rien à reprendre.
-	var error: int = get_tree().change_scene_to_file(team_select_scene_path)
+	var error: int = _goto_team_select()
 	if error != OK:
 		push_warning("TowerManager: impossible de charger '%s' (erreur %d). Vérifie/ajuste team_select_scene_path." % [team_select_scene_path, error])
 
@@ -1706,6 +2161,10 @@ func to_save_dict() -> Dictionary:
 			"weapon": c.equipped_weapon_data.duplicate(true) if c.equipped_weapon != null else {},
 			"off_hand": c.equipped_off_hand_data.duplicate(true) if c.equipped_off_hand != null else {},
 			"spare_weapons": c.spare_weapons_data.duplicate(true),
+			"potions": c.potions_data.duplicate(true),
+			"arrows": c.arrows_data.duplicate(true),
+			"camp_stat_points": c.camp_stat_points.duplicate(),
+			"camp_metiers": c.camp_metiers.duplicate(),
 			"armor": armor,
 			"accessories": accessories,
 		})
@@ -1726,6 +2185,9 @@ func to_save_dict() -> Dictionary:
 		"gold": gold,
 		"current_floor": current_floor,
 		"floors_cleared": floors_cleared,
+		"in_camp": in_camp,
+		"camp_full": camp_full,
+		"deaths": deaths,
 		"team": characters,
 		"run_state": run_state,
 		"summary": {
@@ -1778,6 +2240,18 @@ func load_save_dict(data: Dictionary) -> String:
 			if spare_data is Dictionary and not spare_data.is_empty():
 				c.spare_weapons.append(ShopGenerator.build_weapon_from_data(spare_data))
 				c.spare_weapons_data.append(spare_data)
+		for potion_data in entry.get("potions", []):
+			if potion_data is Dictionary and not potion_data.is_empty():
+				c.potions_data.append(potion_data)
+				_next_potion_uid = maxi(_next_potion_uid, int(potion_data.get("uid", 0)) + 1)
+		for arrow_data in entry.get("arrows", []):
+			if arrow_data is Dictionary and not arrow_data.is_empty():
+				arrow_data["quantity"] = int(arrow_data.get("quantity", 0))
+				c.arrows_data.append(arrow_data)
+		var saved_camp_points: Dictionary = entry.get("camp_stat_points", {})
+		for stat in saved_camp_points:
+			c.camp_stat_points[stat] = int(saved_camp_points[stat])
+		c.camp_metiers = Array(entry.get("camp_metiers", []))
 		var armor: Dictionary = entry.get("armor", {})
 		for piece_slot in armor:
 			c.equipped_armor[piece_slot] = ShopGenerator.build_armor_from_data(armor[piece_slot])
@@ -1794,6 +2268,10 @@ func load_save_dict(data: Dictionary) -> String:
 	floors_cleared = maxi(0, int(data.get("floors_cleared", 0)))
 	equipment_notice = ""
 	run_active = false  # Une ascension sauvegardée se REPREND explicitement (resume_run).
+	in_camp = bool(data.get("in_camp", false))
+	camp_full = bool(data.get("camp_full", true))
+	deaths = maxi(0, int(data.get("deaths", 0)))
+	camp_notes = {}
 	_run_state = {}
 	var saved_state: Array = data.get("run_state", [])
 	for i in range(team.size()):
@@ -1843,4 +2321,8 @@ func resume_run() -> String:
 	if TowerFloors.defined_floor_count() == 0:
 		return "Aucun étage n'est défini."
 	run_active = true
+	if in_camp:
+		# Sauvegardée au camp : on y revient (le même écran que la création).
+		var camp_error: int = _goto_team_select()
+		return "" if camp_error == OK else "Impossible de charger l'écran de camp (erreur %d)." % camp_error
 	return _enter_current_floor()

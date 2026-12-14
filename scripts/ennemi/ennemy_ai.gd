@@ -56,6 +56,11 @@ static func play_turn(grid, unit, tree: SceneTree) -> void:
 			unit.forced_target_now = unit.taunt_source
 		unit.taunt_turns_remaining -= 1
 
+	# Incantation qui vient de se terminer : l'IA choisit la cible maintenant.
+	if unit.pending_spell != null and grid._casting_spell == unit.pending_spell:
+		_resolve_pending(grid, unit)
+		return
+
 	var actions_done := 0
 	for iteration in range(MAX_ITERATIONS):
 		if not _can_continue(grid, unit):
@@ -116,18 +121,44 @@ static func _choose_plan(grid, unit, allow_pure_move: bool) -> Dictionary:
 	var reachable: Dictionary = grid.get_reachable_cells(unit.hex_coord, unit.current_pm)
 	var cells: Dictionary = {unit.hex_coord: 0}
 	for coord in reachable:
+		if _is_known_trap_cell(grid, coord, unit):
+			continue  # Piège adverse repéré : on ne marche pas dessus.
 		cells[coord] = int(reachable[coord])
 
 	var best: Dictionary = {}
 	var best_score: float = -INF
+	var supports: Array = _usable_support_spells(unit)
+	var allies: Array = _get_allies(grid, unit)
 	for cell in cells:
 		var foe_distance: int = _nearest_foe_distance(grid, cell, foes)
+		for support in supports:
+			var option: Dictionary = _best_support_option(grid, unit, support, cell, allies, foes)
+			if option.is_empty():
+				continue
+			var support_score: float = float(option["score"]) - 0.4 * float(cells[cell])
+			if support_score > best_score:
+				best_score = support_score
+				best = {"destination": cell, "cost": int(cells[cell]), "spell": support, "target": option["target"]}
 		# Une unité à distance n'avance pas au contact d'un adversaire.
 		if ranged_primary and cell != unit.hex_coord and foe_distance <= 1:
 			continue
+		for spell in spells:
+			if spell.target_mode != Spell.TargetMode.ZONE:
+				continue
+			var zone: Dictionary = _best_zone_anchor(grid, unit, spell, cell, targets)
+			if zone.is_empty():
+				continue
+			var zone_score: float = float(zone["score"]) - 0.4 * float(cells[cell])
+			if ranged_primary:
+				zone_score += _ranged_position_score(spell, foe_distance)
+			if zone_score > best_score:
+				best_score = zone_score
+				best = {"destination": cell, "cost": int(cells[cell]), "spell": spell, "target": zone["anchor"]}
 		for target in targets:
 			var distance: int = grid.hex_distance(cell, target.hex_coord)
 			for spell in spells:
+				if spell.target_mode == Spell.TargetMode.ZONE:
+					continue
 				if distance < spell.min_range or distance > spell.max_range:
 					continue
 				if not grid.has_line_of_sight(cell, target.hex_coord):
@@ -292,6 +323,8 @@ static func _usable_attack_spells(unit) -> Array:
 	for spell in unit.spells:
 		if not _is_simple_attack(spell):
 			continue
+		if spell.charges == 0:
+			continue  # Plus de charge pour ce combat.
 		if unit.is_weakened and not spell.is_weapon_attack:
 			continue  # Affaibli : aucun sort.
 		if not unit.can_perform_action(spell):
@@ -309,7 +342,7 @@ static func _usable_attack_spells(unit) -> Array:
 static func _is_simple_attack(spell) -> bool:
 	if spell.is_heal or spell.is_summon or spell.cast_delay > 0:
 		return false
-	if spell.target_mode != Spell.TargetMode.SINGLE_ENEMY:
+	if spell.target_mode != Spell.TargetMode.SINGLE_ENEMY and not (spell.target_mode == Spell.TargetMode.ZONE and spell.charges != 0):
 		return false
 	if spell.is_initial_cost or spell.is_ev_cost_spell or spell.is_pa_cost_spell or spell.is_rage_cost_spell:
 		return false
@@ -321,14 +354,15 @@ static func _is_simple_attack(spell) -> bool:
 
 # Dégâts moyens d'une attaque : la valeur fixe du sort, ou la moyenne de ses dés.
 static func _estimate_damage(spell) -> float:
-	var total: float = float(spell.damage)
-	if total > 0.0:
-		return total
+	# Les dés du sort priment : « damage » vaut 15 par défaut et fausserait tout.
+	var total: float = 0.0
 	var dice = spell.get("dice_terms")
 	if dice != null:
 		for term in dice:
 			total += float(term.get("count", 0)) * (float(term.get("sides", 0)) + 1.0) / 2.0 + float(term.get("modifier", 0))
-	return total
+	if total > 0.0:
+		return total
+	return float(spell.damage)
 
 # ---------- Gestes ----------
 
@@ -347,9 +381,213 @@ static func _move(grid, unit, destination: Vector2i, cost: int) -> bool:
 # dépensée — c'est le compteur d'actions de l'unité qui fait foi.
 static func _act(grid, unit, spell, target) -> bool:
 	var actions_before: int = unit.actions_used_this_turn
+	var aim: Vector2i = target if target is Vector2i else target.hex_coord
 	grid.enter_targeting_mode(spell)
-	if grid._casting_spell == spell and grid._spell_range_cells.has(target.hex_coord):
-		grid._handle_spell_target_click(target.hex_coord)
+	if grid._casting_spell == spell and grid._spell_range_cells.has(aim):
+		grid._handle_spell_target_click(aim)
 	if grid._casting_spell != null:
 		grid.cancel_targeting_mode()  # Le sort n'est pas parti : on ne laisse pas un ciblage ouvert.
-	return unit.actions_used_this_turn > actions_before
+	var done: bool = unit.actions_used_this_turn > actions_before
+	if done and spell.charges > 0:
+		spell.charges -= 1
+	if done and spell.is_summon:
+		var casts: Dictionary = unit.get_meta("ai_casts", {})
+		casts[spell.spell_name] = int(casts.get(spell.spell_name, 0)) + 1
+		unit.set_meta("ai_casts", casts)
+	return done
+
+# Meilleure ancre d'un sort de zone lancé depuis `cell` : {"anchor", "score"}
+# ou {} si rien d'intéressant. La zone touche tout le monde : les dégâts sur
+# les alliés (et sur le lanceur) sont retranchés, et au moins un adversaire
+# doit être touché.
+static func _best_zone_anchor(grid, unit, spell, cell: Vector2i, targets: Array) -> Dictionary:
+	var damage: float = _estimate_damage(spell)
+	var anchors: Array = []
+	for t in targets:
+		for offset in [Vector2i.ZERO] + grid.DIRECTIONS:
+			var a: Vector2i = t.hex_coord + offset
+			if grid._cells.has(a) and not anchors.has(a):
+				anchors.append(a)
+	var best: Dictionary = {}
+	var best_score: float = -INF
+	for anchor in anchors:
+		var distance: int = grid.hex_distance(cell, anchor)
+		if distance < spell.min_range or distance > spell.max_range:
+			continue
+		if not grid.has_line_of_sight(cell, anchor):
+			continue
+		var zone_cells: Array = grid._get_zone_cells(cell, anchor, spell)
+		var score := 0.0
+		var foes_hit := 0
+		for victim in grid._get_units_in_cells(zone_cells):
+			if victim.current_hp <= 0:
+				continue
+			var hypothetical_self: bool = victim == unit
+			if victim.team == unit.team or hypothetical_self:
+				score -= 1.5 * minf(damage, float(victim.current_hp))
+			else:
+				foes_hit += 1
+				score += minf(damage, float(victim.current_hp))
+				if damage >= float(victim.current_hp):
+					score += 1000.0
+		if foes_hit == 0:
+			continue
+		if score > best_score:
+			best_score = score
+			best = {"anchor": anchor, "score": score}
+	return best
+
+
+# ---------- Soutien : soins, buffs, invocations ----------
+
+# Piège d'une autre équipe que l'unité connaît déjà (détecté) : à éviter.
+static func _is_known_trap_cell(grid, cell: Vector2i, unit) -> bool:
+	for t in grid._traps:
+		if not bool(t.get("armed", false)) or int(t["team"]) == int(unit.team):
+			continue
+		if not grid._trap_known_to_team(t, unit.team):
+			continue
+		if t["coord"] == cell:
+			return true
+		if t["def"].trigger == TrapDef.Trigger.PROXIMITY_LINE and grid._in_trap_line(t, cell):
+			return true
+	return false
+
+static func _get_allies(grid, unit) -> Array:
+	var allies: Array = []
+	for other in grid.get_all_units():
+		if other.team == unit.team and other.current_hp > 0:
+			allies.append(other)
+	return allies
+
+# Sorts de soutien que l'IA sait jouer : soin / buff sur soi ou un allié,
+# invocation (au plus une par sort et par combat). Même garde-fous que
+# _is_simple_attack : rien qui demande un sélecteur ou un mécanisme à part.
+static func _usable_support_spells(unit) -> Array:
+	var usable: Array = []
+	if unit.is_weakened:
+		return usable
+	for spell in unit.spells:
+		if spell.is_weapon_attack or spell.charges == 0:
+			continue
+		if spell.is_initial_cost or spell.is_ev_cost_spell or spell.is_pa_cost_spell or spell.is_rage_cost_spell:
+			continue
+		if spell.is_prestidigitateur_substitution or spell.gloire_cost > 0 or spell.is_parallel_plane:
+			continue
+		if spell.creates_obstacle_line or spell.creates_bridge_line or spell.removes_obstacle_type >= 0:
+			continue
+		if spell.is_trap_spell or spell.is_disarm_skill or spell.is_detect_skill:
+			continue
+		if spell.get("is_walkyrie_resurrection") or spell.get("is_pretre_resurrection"):
+			continue
+		if spell.is_summon:
+			if spell.is_meca_summon or spell.is_soldat_porte_etendard:
+				continue
+			if int(Dictionary(unit.get_meta("ai_casts", {})).get(spell.spell_name, 0)) >= 1:
+				continue
+		elif spell.target_mode == Spell.TargetMode.SELF or spell.target_mode == Spell.TargetMode.SINGLE_ALLY:
+			if not spell.is_heal and spell.effect_to_apply == null:
+				continue
+		else:
+			continue
+		if not unit.can_perform_action(spell):
+			continue
+		if unit.current_ea < spell.get_effective_ea_cost(unit):
+			continue
+		usable.append(spell)
+	return usable
+
+# Vrai si `target` porte déjà l'effet que ce sort poserait.
+static func _has_effect(target, spell) -> bool:
+	if spell.effect_to_apply == null:
+		return false
+	for e in target.active_effects:
+		if e.effect_name == spell.effect_to_apply.effect_name:
+			return true
+	return false
+
+# Meilleure utilisation d'un sort de soutien depuis `cell` : {"target", "score"}
+# (target = unité alliée, ou case pour une invocation) ou {} si inutile.
+static func _best_support_option(grid, unit, spell, cell: Vector2i, allies: Array, foes: Array) -> Dictionary:
+	if spell.is_summon:
+		var spot: Variant = _summon_spot(grid, spell, cell, foes)
+		if spot == null:
+			return {}
+		return {"target": spot, "score": 18.0}
+
+	var best: Dictionary = {}
+	var best_score: float = -INF
+	for ally in allies:
+		var distance: int = grid.hex_distance(cell, ally.hex_coord)
+		if spell.target_mode == Spell.TargetMode.SELF:
+			if ally != unit:
+				continue
+		else:
+			if distance < (0 if ally == unit else spell.min_range) or distance > spell.max_range:
+				continue
+			if ally != unit and not grid.has_line_of_sight(cell, ally.hex_coord):
+				continue
+		var score := -INF
+		if spell.is_heal:
+			var missing: int = ally.max_hp - ally.current_hp
+			var ratio: float = float(ally.current_hp) / maxf(1.0, float(ally.max_hp))
+			if missing > 0 and ratio <= 0.6:
+				score = minf(_estimate_damage(spell), float(missing)) * 1.2 + (10.0 if ratio <= 0.35 else 0.0)
+		elif not _has_effect(ally, spell):
+			score = 16.0 if ally == unit else 14.0
+		if score > best_score:
+			best_score = score
+			best = {"target": ally, "score": score}
+	return best
+
+# Case libre à portée pour une invocation : la plus proche des adversaires.
+static func _summon_spot(grid, spell, cell: Vector2i, foes: Array) -> Variant:
+	var best: Variant = null
+	var best_distance: int = 9999
+	var in_range: Dictionary = grid.get_cells_in_range(cell, maxi(1, spell.min_range), spell.max_range)
+	for coord in in_range:
+		if not grid._cells.has(coord) or not grid._cells[coord]["is_walkable"] or grid.is_occupied(coord):
+			continue
+		var d: int = _nearest_foe_distance(grid, coord, foes)
+		if d < best_distance:
+			best_distance = d
+			best = coord
+	return best
+
+# Fin d'incantation : choisit la cible du sort et la valide par un clic, comme
+# le joueur. Si rien n'est possible, la canalisation est abandonnée.
+static func _resolve_pending(grid, unit) -> void:
+	var spell = unit.pending_spell
+	var foes: Array = _get_foes(grid, unit)
+	var aim: Variant = null
+	if spell.is_summon:
+		var best_distance := 9999
+		for coord in grid._spell_range_cells:
+			if grid.is_occupied(coord) or not grid._cells[coord]["is_walkable"]:
+				continue
+			var d: int = _nearest_foe_distance(grid, coord, foes)
+			if d < best_distance:
+				best_distance = d
+				aim = coord
+	elif spell.target_mode == Spell.TargetMode.ZONE:
+		var zone: Dictionary = _best_zone_anchor(grid, unit, spell, unit.hex_coord, _get_targets(grid, unit))
+		if not zone.is_empty():
+			aim = zone["anchor"]
+	elif spell.target_mode == Spell.TargetMode.SINGLE_ENEMY:
+		var lowest := 99999
+		for t in _get_targets(grid, unit):
+			if grid._spell_range_cells.has(t.hex_coord) and t.current_hp < lowest:
+				lowest = t.current_hp
+				aim = t.hex_coord
+	elif spell.target_mode == Spell.TargetMode.SINGLE_ALLY:
+		var worst := 2.0
+		for a in _get_allies(grid, unit):
+			var ratio: float = float(a.current_hp) / maxf(1.0, float(a.max_hp))
+			if grid._spell_range_cells.has(a.hex_coord) and ratio < worst:
+				worst = ratio
+				aim = a.hex_coord
+	if aim != null:
+		grid._handle_spell_target_click(aim)
+	if grid._casting_spell != null:
+		grid.cancel_targeting_mode()
+		unit.clear_channeling()  # Cible introuvable : l'incantation se dissipe.
