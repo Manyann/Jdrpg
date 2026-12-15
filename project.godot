@@ -19,6 +19,7 @@ config/icon="res://icon.svg"
 
 WorldManager="*uid://s56rvhg1u87e"
 TowerManager="*uid://cfu6smwcmmq8x"
+WorldSession="*res://scripts/network/world_session.gd"
 
 [display]
 

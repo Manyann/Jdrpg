@@ -61,6 +61,10 @@ const DOOR_RADIUS := 50.0
 
 var zone_data: Dictionary
 var avatar: ExplorerAvatar
+var _remote_players: RemotePlayers
+var _mp_panel: MultiplayerPanel
+var _mp_button: Button
+var _mp_sync_timer: float = 0.0
 
 # PNJ de la zone (voir _setup_npcs) et PNJ actuellement à portée
 # d'interaction (null si aucun).
@@ -138,15 +142,19 @@ func _ready() -> void:
 	# Pas encore de personnage : on passe d'abord par la création.
 	if WorldManager.needs_character_creation():
 		get_tree().change_scene_to_file.call_deferred(WorldManager.creation_scene_path)
+		set_process(false)
+		set_process_unhandled_input(false)
 		return
 	WorldManager.ensure_party_initialized()
 	zone_data = WorldMap.get_zone(WorldManager.current_zone_name)
 	_build_doors()
 	_setup_avatar()
+	_setup_remote_players()
 	_setup_npcs()
 	_build_ui()
 	_generate_terrain()
 	queue_redraw()
+	WorldSession.send_local_state(WorldManager.current_zone_name, avatar.position)
 	_check_zone_entry_encounter()
 
 # Instancie un node Npc par entrée définie dans zone_data["npcs"].
@@ -208,24 +216,35 @@ func _roll_merchant_stock(npc: Npc) -> void:
 # animations de AVATAR_TEMPLATE (voir UnitDatabase) — réutilise donc
 # directement ce qui a déjà été mis en place pour le combat.
 func _setup_avatar() -> void:
-	avatar = ExplorerAvatar.new()
+	avatar = _make_avatar_node()
 	avatar.position = WorldManager.player_spawn_position
+	add_child(avatar)
 
+# Construit un avatar d'exploration (sprite du gabarit AVATAR_TEMPLATE),
+# sans l'ajouter à la scène. Sert au joueur local et aux joueurs distants.
+func _make_avatar_node() -> ExplorerAvatar:
+	var node := ExplorerAvatar.new()
 	var stats = UnitDatabase.get_base_stats(AVATAR_TEMPLATE)
 	var sprite_data = stats.get("sprite", null)
 	if sprite_data != null:
 		var sprite_path = sprite_data.get("path", "")
 		if sprite_path != "" and ResourceLoader.exists(sprite_path):
-			avatar.sprite_sheet = load(sprite_path)
-			avatar.sprite_frame_size = Vector2i(
+			node.sprite_sheet = load(sprite_path)
+			node.sprite_frame_size = Vector2i(
 				sprite_data.get("frame_width", 32),
 				sprite_data.get("frame_height", 32)
 			)
-			avatar.sprite_scale = sprite_data.get("scale", 2.0)
-			avatar.sprite_y_offset = sprite_data.get("y_offset", 0.0)
-			avatar.sprite_animations = UnitDatabase.build_sprite_animations(AVATAR_TEMPLATE)
+			node.sprite_scale = sprite_data.get("scale", 2.0)
+			node.sprite_y_offset = sprite_data.get("y_offset", 0.0)
+			node.sprite_animations = UnitDatabase.build_sprite_animations(AVATAR_TEMPLATE)
+	return node
 
-	add_child(avatar)
+# Joueurs distants de la session multijoueur (voir WorldSession).
+func _setup_remote_players() -> void:
+	_remote_players = RemotePlayers.new()
+	_remote_players.zone_name = WorldManager.current_zone_name
+	_remote_players.avatar_factory = _make_avatar_node
+	add_child(_remote_players)
 
 # Peuple TerrainTileMap avec un sol d'herbe généré aléatoirement parmi
 # quelques variantes, à titre de premier jet. Les coordonnées d'atlas
@@ -439,6 +458,7 @@ func _build_ui() -> void:
 	_build_shop_panel(canvas)
 	_build_craft_panel(canvas)
 	_build_quest_panel(canvas)
+	_build_multiplayer_ui(canvas)
 
 # Barre de statut fixe en bas de l'écran (façon Dofus) : nom, PV, EA,
 # bouton Inventaire. Reste affichée en permanence pendant l'exploration.
@@ -797,7 +817,13 @@ func _use_potion(potion) -> void:
 	_refresh_panel_content()
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F2:
+		_toggle_multiplayer_panel()
+		return
+
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_E:
+		if _mp_panel.visible:
+			return
 		if _in_dialogue:
 			_advance_dialogue()
 		elif _shop_panel.visible:
@@ -826,8 +852,9 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _process(delta: float) -> void:
 	_update_nearby_npc()
+	_sync_multiplayer(delta)
 
-	if _in_dialogue or _shop_panel.visible or _craft_panel.visible or _quest_panel.visible:
+	if _in_dialogue or _shop_panel.visible or _craft_panel.visible or _quest_panel.visible or _mp_panel.visible:
 		return  # On ne bouge pas pendant un dialogue/boutique/atelier/tableau.
 
 	var movement = Vector2.ZERO
@@ -872,6 +899,40 @@ func _process(delta: float) -> void:
 
 	if _check_edge_transition():
 		return  # La scène va être rechargée, pas la peine de continuer.
+
+# Bouton « Multijoueur » en haut à droite + fenêtre (voir MultiplayerPanel).
+func _build_multiplayer_ui(canvas: CanvasLayer) -> void:
+	_mp_button = Button.new()
+	_mp_button.text = "Multijoueur [F2]"
+	_mp_button.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_mp_button.offset_left = -190
+	_mp_button.offset_right = -14
+	_mp_button.offset_top = 12
+	_mp_button.offset_bottom = 44
+	_mp_button.focus_mode = Control.FOCUS_NONE
+	_mp_button.pressed.connect(_toggle_multiplayer_panel)
+	canvas.add_child(_mp_button)
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	canvas.add_child(center)
+	_mp_panel = MultiplayerPanel.new()
+	_mp_panel.visible = false
+	center.add_child(_mp_panel)
+
+func _toggle_multiplayer_panel() -> void:
+	_mp_panel.visible = not _mp_panel.visible
+
+# Envoie ma position aux autres joueurs 10 fois par seconde (si en ligne).
+func _sync_multiplayer(delta: float) -> void:
+	_mp_button.text = "Multijoueur [F2]" if not WorldSession.is_online() else "Multijoueur [F2] (%d)" % WorldSession.players.size()
+	if not WorldSession.is_online():
+		return
+	_mp_sync_timer += delta
+	if _mp_sync_timer >= 0.1:
+		_mp_sync_timer = 0.0
+		WorldSession.send_local_state(WorldManager.current_zone_name, avatar.position)
 
 # Tente de déplacer l'avatar de `movement`, en gérant la collision avec
 # les obstacles de la zone : essaie le déplacement complet, puis à

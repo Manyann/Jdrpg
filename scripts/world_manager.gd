@@ -107,6 +107,11 @@ var creation_required: bool = true
 var character_created: bool = false
 var creation_scene_path: String = "res://scenes/character_creation.tscn"
 
+# Identifiant du monde (voir WorldId), créé avec le personnage : c'est celui
+# que les autres joueurs saisissent pour rejoindre ce monde quand on
+# l'héberge (voir WorldSession.host_world).
+var world_id: String = ""
+
 # Nom du personnage (affichage) ; party_name reste le gabarit de classe qui
 # fournit le sprite de combat.
 var party_character_name: String = "Aventurier"
@@ -149,6 +154,9 @@ func create_character(data: Dictionary) -> void:
 	party_equipped_accessories = []
 	current_zone_name = "Plaine"
 	player_spawn_position = Vector2(400, 300)
+
+	if world_id == "":
+		world_id = WorldId.generate()
 
 	character_created = true
 	_party_initialized = false
@@ -475,6 +483,8 @@ func start_encounter_combat(enemies: Array, from_zone: String, from_position: Ve
 	return_position = from_position
 	combat_from_encounter = true
 	forced_placement_mode = "ambush" if randf() < 0.2 else "classic"
+	# Les autres joueurs voient que ce personnage est en combat.
+	WorldSession.send_local_state(from_zone, from_position, WorldSession.STATE_COMBAT)
 
 	var err = get_tree().change_scene_to_file(combat_scene_path)
 	if err != OK:
