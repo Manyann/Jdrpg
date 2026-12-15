@@ -135,6 +135,10 @@ var _shop_mode: String = "buy"  # "buy" ou "sell"
 var _shop_mode_buttons: Dictionary = {}
 
 func _ready() -> void:
+	# Pas encore de personnage : on passe d'abord par la création.
+	if WorldManager.needs_character_creation():
+		get_tree().change_scene_to_file.call_deferred(WorldManager.creation_scene_path)
+		return
 	WorldManager.ensure_party_initialized()
 	zone_data = WorldMap.get_zone(WorldManager.current_zone_name)
 	_build_doors()
@@ -456,7 +460,7 @@ func _build_status_bar(canvas: CanvasLayer) -> void:
 	status_panel.add_child(hbox)
 
 	var name_label = Label.new()
-	name_label.text = WorldManager.party_name
+	name_label.text = WorldManager.party_character_name if WorldManager.character_created else WorldManager.party_name
 	name_label.add_theme_font_size_override("font_size", 16)
 	hbox.add_child(name_label)
 
@@ -723,6 +727,11 @@ func _equip_from_inventory(kind: String, item) -> void:
 # leur associer. Réutilise directement UnitDatabase, comme pour le
 # reste (sprite de l'avatar, potions de départ...).
 func _populate_skills_tab() -> void:
+	# Personnage créé : ses compétences viennent de sa race et de son métier
+	# (les sorts de combat sont construits à partir d'eux, voir CombatUnit).
+	if WorldManager.character_created:
+		_populate_created_character_skills()
+		return
 	var spells = UnitDatabase.build_spells(WorldManager.party_name)
 	var weapon = UnitDatabase.build_weapon(WorldManager.party_name, "weapon")
 
@@ -742,6 +751,32 @@ func _populate_skills_tab() -> void:
 		slot.custom_minimum_size = Vector2(0, 36)
 		slot.disabled = true  # Consultation seulement pour l'instant, hors combat.
 		_panel_content_container.add_child(slot)
+
+func _populate_created_character_skills() -> void:
+	var codes: Array = []
+	var race = RaceDatabase.build(WorldManager.party_race_name)
+	if race != null:
+		for code in race.inherited_skill_codes:
+			codes.append(str(code).rstrip("*"))
+	if WorldManager.party_metier_short_code != "":
+		var metier = MetierDatabase.build(WorldManager.party_metier_short_code)
+		if metier != null:
+			for code in metier.inherited_skill_codes:
+				codes.append(str(code).rstrip("*"))
+	var shown := 0
+	for code in codes:
+		var skill = SkillDatabase.build(code)
+		if skill == null:
+			continue
+		var label = Label.new()
+		label.text = skill.skill_name
+		label.tooltip_text = skill.description
+		_panel_content_container.add_child(label)
+		shown += 1
+	if shown == 0:
+		var empty_label = Label.new()
+		empty_label.text = "Aucune compétence."
+		_panel_content_container.add_child(empty_label)
 
 func _on_item_slot_input(event: InputEvent, potion) -> void:
 	if event is InputEventMouseButton and event.pressed and event.double_click and event.button_index == MOUSE_BUTTON_LEFT:

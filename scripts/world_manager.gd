@@ -97,6 +97,91 @@ var party_xp_to_next_level: int = party_level * 100
 
 var _party_initialized: bool = false
 
+# ---------- Création du personnage (monde ouvert) ----------
+# Un seul personnage de niveau 1, créé sur l'écran character_creation.tscn
+# (voir CharacterCreator). Tant qu'il n'est pas créé, la zone d'exploration
+# renvoie vers cet écran (voir needs_character_creation). Mettre
+# creation_required à false pour lancer directement une zone (tests).
+const STARTING_GOLD := 50
+var creation_required: bool = true
+var character_created: bool = false
+var creation_scene_path: String = "res://scenes/character_creation.tscn"
+
+# Nom du personnage (affichage) ; party_name reste le gabarit de classe qui
+# fournit le sprite de combat.
+var party_character_name: String = "Aventurier"
+
+# Les 6 caractéristiques choisies à la création : {"courage": 10, ...}.
+var party_stats: Dictionary = {}
+
+# PV/EA de départ issus de la race et du métier (voir
+# TowerManager.get_hp_ea_progression) : remplacent ceux du gabarit de classe.
+var party_base_hp: int = 0
+var party_base_ea: int = 0
+
+func needs_character_creation() -> bool:
+	return creation_required and not character_created
+
+# Enregistre le personnage créé et remet à neuf tout ce qui en dépend
+# (niveau 1, or de départ, inventaires et quêtes vides). `data` vient de
+# CharacterCreator.build_data().
+func create_character(data: Dictionary) -> void:
+	party_character_name = str(data.get("name", "Aventurier"))
+	party_race_name = str(data.get("race", "Humain"))
+	party_metier_short_code = str(data.get("metier", ""))
+	party_pretre_order = str(data.get("pretre_order", party_pretre_order))
+	party_stats = Dictionary(data.get("stats", {})).duplicate()
+	party_base_hp = int(data.get("base_hp", 50))
+	party_base_ea = int(data.get("base_ea", 6))
+
+	party_level = 1
+	party_current_xp = 0
+	party_xp_to_next_level = party_level * 100
+	party_gold = STARTING_GOLD
+	party_weapons = []
+	party_armors = []
+	party_accessories = []
+	party_arrows = []
+	party_quests = {}
+	party_ingredients = {}
+	party_equipped_weapon = null
+	party_equipped_armor = null
+	party_equipped_accessories = []
+	current_zone_name = "Plaine"
+	player_spawn_position = Vector2(400, 300)
+
+	character_created = true
+	_party_initialized = false
+	ensure_party_initialized()
+
+# Applique le personnage créé à une unité de combat fraîchement construite
+# (même principe que HexGrid._build_tower_unit) : PV/EA, caractéristiques,
+# sprite de la race, métier ; les sorts viennent de la race et du métier.
+# Appelé AVANT la pose de l'équipement acheté.
+func apply_character_to_unit(unit) -> void:
+	unit.unit_name = party_character_name
+	unit.base_max_hp = party_base_hp
+	unit.base_max_ea = party_base_ea
+	unit.progression_managed = true
+	unit.base_max_pm = TowerManager.ADVENTURER_BASE_PM
+	unit.base_attack_stat = TowerManager.ADVENTURER_BASE_ATTACK
+	unit.base_parade_stat = TowerManager.ADVENTURER_BASE_PARADE
+	unit.has_ambidextrie = false
+	unit.spells = []
+	unit.off_hand_weapon = null
+	unit.equipped_weapon = null
+	unit.equipped_armor = null
+	unit.equipped_armor_pieces = []
+	unit.base_courage = int(party_stats.get("courage", unit.base_courage))
+	unit.base_intelligence_stat = int(party_stats.get("intelligence", unit.base_intelligence_stat))
+	unit.base_charisme_stat = int(party_stats.get("charisme", unit.base_charisme_stat))
+	unit.base_adresse_stat = int(party_stats.get("adresse", unit.base_adresse_stat))
+	unit.base_force_stat = int(party_stats.get("force", unit.base_force_stat))
+	unit.base_chance_stat = int(party_stats.get("chance", unit.base_chance_stat))
+	if party_metier_short_code != "":
+		unit.forced_metier_chain = [party_metier_short_code]
+	RaceSprites.apply(unit, party_race_name)
+
 # À appeler avant d'afficher la barre de statut (voir zone.gd) — ne
 # fait rien si déjà initialisé, pour ne jamais réinitialiser les PV/EA
 # du joueur à chaque changement de zone.
@@ -105,8 +190,8 @@ func ensure_party_initialized() -> void:
 		return
 
 	var stats = UnitDatabase.get_base_stats(party_name)
-	party_max_hp = stats.get("max_hp", 50)
-	party_max_ea = stats.get("max_ea", 6)
+	party_max_hp = party_base_hp if character_created else stats.get("max_hp", 50)
+	party_max_ea = party_base_ea if character_created else stats.get("max_ea", 6)
 	party_potions = UnitDatabase.build_potions(party_name)
 
 	_party_initialized = true
@@ -234,20 +319,23 @@ func recalculate_party_bonuses() -> void:
 	for accessory in party_equipped_accessories:
 		equipment.append(accessory)
 
-	var race = RaceDatabase.build(party_race_name)
-	if race != null:
-		equipment.append(race)
+	# Personnage créé : ses PV/EA de départ comptent déjà la race et le métier
+	# (voir party_base_hp), seul l'équipement s'y ajoute.
+	if not character_created:
+		var race = RaceDatabase.build(party_race_name)
+		if race != null:
+			equipment.append(race)
 
-	var metier = MetierDatabase.build(party_metier_short_code)
-	if metier != null:
-		equipment.append(metier)
+		var metier = MetierDatabase.build(party_metier_short_code) if party_metier_short_code != "" else null
+		if metier != null:
+			equipment.append(metier)
 
 	for item in equipment:
 		bonus_hp += item.bonus_vie
 		bonus_ea += item.bonus_mana
 
-	party_max_hp = base_stats.get("max_hp", 50) + bonus_hp
-	party_max_ea = base_stats.get("max_ea", 6) + bonus_ea
+	party_max_hp = (party_base_hp if character_created else base_stats.get("max_hp", 50)) + bonus_hp
+	party_max_ea = (party_base_ea if character_created else base_stats.get("max_ea", 6)) + bonus_ea
 	party_current_hp = min(party_current_hp, party_max_hp)
 	party_current_ea = min(party_current_ea, party_max_ea)
 

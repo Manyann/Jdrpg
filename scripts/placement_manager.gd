@@ -173,6 +173,11 @@ func _build_unit_queues() -> void:
 		var courage = _hex_grid.player_courage[i] if i < _hex_grid.player_courage.size() else -1
 		var unit = _hex_grid.build_unit(CombatUnit.Team.PLAYER, _hex_grid.player_units[i], courage)
 
+		# Personnage créé à l'écran de création : ses PV/EA, caractéristiques,
+		# race et métier remplacent ceux du gabarit de classe.
+		if WorldManager.character_created:
+			WorldManager.apply_character_to_unit(unit)
+
 		# L'unité du joueur doit porter son équipement RÉELLEMENT
 		# acheté/équipé, pas celui par défaut de sa classe. Appliqué
 		# AVANT que l'unité n'entre dans l'arbre de scène (build_unit()
@@ -184,7 +189,7 @@ func _build_unit_queues() -> void:
 			unit.equipped_armor = WorldManager.party_equipped_armor
 		unit.equipped_accessories = WorldManager.party_equipped_accessories.duplicate()
 		unit.equipped_race = RaceDatabase.build(WorldManager.party_race_name)
-		unit.equipped_metier = MetierDatabase.build(WorldManager.party_metier_short_code)
+		unit.equipped_metier = MetierDatabase.build(WorldManager.party_metier_short_code) if WorldManager.party_metier_short_code != "" else null
 		unit.level = WorldManager.party_level
 		unit.pretre_order = WorldManager.party_pretre_order
 
