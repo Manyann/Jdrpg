@@ -63,6 +63,8 @@ var zone_data: Dictionary
 var avatar: ExplorerAvatar
 var _remote_players: RemotePlayers
 var _mp_panel: MultiplayerPanel
+var _save_panel: SavePanel
+var _save_button: Button
 var _mp_button: Button
 var _mp_sync_timer: float = 0.0
 
@@ -155,6 +157,7 @@ func _ready() -> void:
 	_generate_terrain()
 	queue_redraw()
 	WorldSession.send_local_state(WorldManager.current_zone_name, avatar.position)
+	WorldManager.autosave(avatar.position)  # Sauvegarde automatique à chaque arrivée dans une zone.
 	_check_zone_entry_encounter()
 
 # Instancie un node Npc par entrée définie dans zone_data["npcs"].
@@ -821,8 +824,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		_toggle_multiplayer_panel()
 		return
 
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F3:
+		_toggle_save_panel()
+		return
+
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_E:
-		if _mp_panel.visible:
+		if _mp_panel.visible or _save_panel.visible:
 			return
 		if _in_dialogue:
 			_advance_dialogue()
@@ -854,7 +861,7 @@ func _process(delta: float) -> void:
 	_update_nearby_npc()
 	_sync_multiplayer(delta)
 
-	if _in_dialogue or _shop_panel.visible or _craft_panel.visible or _quest_panel.visible or _mp_panel.visible:
+	if _in_dialogue or _shop_panel.visible or _craft_panel.visible or _quest_panel.visible or _mp_panel.visible or _save_panel.visible:
 		return  # On ne bouge pas pendant un dialogue/boutique/atelier/tableau.
 
 	var movement = Vector2.ZERO
@@ -921,8 +928,31 @@ func _build_multiplayer_ui(canvas: CanvasLayer) -> void:
 	_mp_panel.visible = false
 	center.add_child(_mp_panel)
 
+	_save_button = Button.new()
+	_save_button.text = "Sauvegarde [F3]"
+	_save_button.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_save_button.offset_left = -190
+	_save_button.offset_right = -14
+	_save_button.offset_top = 50
+	_save_button.offset_bottom = 82
+	_save_button.focus_mode = Control.FOCUS_NONE
+	_save_button.pressed.connect(_toggle_save_panel)
+	canvas.add_child(_save_button)
+
+	var save_center := CenterContainer.new()
+	save_center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	save_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	canvas.add_child(save_center)
+	_save_panel = SavePanel.new()
+	_save_panel.visible = false
+	_save_panel.position_provider = func(): return avatar.position
+	save_center.add_child(_save_panel)
+
 func _toggle_multiplayer_panel() -> void:
 	_mp_panel.visible = not _mp_panel.visible
+
+func _toggle_save_panel() -> void:
+	_save_panel.visible = not _save_panel.visible
 
 # Envoie ma position aux autres joueurs 10 fois par seconde (si en ligne).
 func _sync_multiplayer(delta: float) -> void:

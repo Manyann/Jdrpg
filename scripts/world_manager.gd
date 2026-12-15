@@ -498,3 +498,218 @@ func start_encounter_combat(enemies: Array, from_zone: String, from_position: Ve
 func travel_to_zone(zone_name: String, spawn_position: Vector2) -> void:
 	current_zone_name = zone_name
 	player_spawn_position = spawn_position
+
+# ---------- Sauvegarde du monde ----------
+# Fichiers JSON dans user://world_saves/ (voir WorldSave). Contenu : l'identifiant
+# du monde, le personnage (race, métier, caractéristiques, niveau, PV/EA, or),
+# la zone et la position, l'inventaire (potions, armes, armures, accessoires,
+# flèches, ingrédients), l'équipement porté et les quêtes. Non sauvegardés :
+# le stock des marchands (retiré à chaque chargement de zone) et la session
+# multijoueur (WorldSession : on se reconnecte à la main).
+
+func _equipped_ref(item, list: Array) -> Dictionary:
+	if item == null:
+		return {}
+	var index := list.find(item)
+	if index >= 0:
+		return {"index": index}
+	return {"data": ItemSerializer.to_dict(item)}
+
+# `position` : position de l'avatar au moment de la sauvegarde (par défaut le
+# point d'arrivée dans la zone).
+func to_save_dict(position: Vector2 = Vector2(-1, -1)) -> Dictionary:
+	var at := position if position.x >= 0.0 else player_spawn_position
+	var accessory_refs: Array = []
+	for accessory in party_equipped_accessories:
+		accessory_refs.append(_equipped_ref(accessory, party_accessories))
+	return {
+		"version": WorldSave.VERSION,
+		"world_id": world_id,
+		"character": {
+			"name": party_character_name,
+			"race": party_race_name,
+			"metier": party_metier_short_code,
+			"pretre_order": party_pretre_order,
+			"stats": party_stats.duplicate(),
+			"base_hp": party_base_hp,
+			"base_ea": party_base_ea,
+			"level": party_level,
+			"xp": party_current_xp,
+			"hp": party_current_hp,
+			"ea": party_current_ea,
+			"gold": party_gold,
+		},
+		"position": {"zone": current_zone_name, "x": at.x, "y": at.y},
+		"inventory": {
+			"potions": ItemSerializer.list_to_dicts(party_potions),
+			"weapons": ItemSerializer.list_to_dicts(party_weapons),
+			"armors": ItemSerializer.list_to_dicts(party_armors),
+			"accessories": ItemSerializer.list_to_dicts(party_accessories),
+			"arrows": ItemSerializer.list_to_dicts(party_arrows),
+			"ingredients": party_ingredients.duplicate(),
+		},
+		"equipped": {
+			"weapon": _equipped_ref(party_equipped_weapon, party_weapons),
+			"armor": _equipped_ref(party_equipped_armor, party_armors),
+			"accessories": accessory_refs,
+		},
+		"quests": party_quests.duplicate(true),
+		"summary": {
+			"saved_at": Time.get_datetime_string_from_system(false, true),
+			"name": party_character_name,
+			"race": party_race_name,
+			"metier": party_metier_short_code,
+			"level": party_level,
+			"zone": current_zone_name,
+			"gold": party_gold,
+			"world_id": world_id,
+		},
+	}
+
+func _restore_equipped(ref, list: Array, builder: Callable):
+	if not (ref is Dictionary) or ref.is_empty():
+		return null
+	if ref.has("index"):
+		var index := int(ref["index"])
+		return list[index] if index >= 0 and index < list.size() else null
+	if ref.get("data") is Dictionary:
+		return builder.call(ref["data"])
+	return null
+
+# Remplace l'état du monde par celui de `data`. Renvoie "" si tout va bien,
+# sinon l'explication (l'état actuel n'est alors PAS modifié).
+func load_save_dict(data: Dictionary) -> String:
+	var character = data.get("character")
+	var inventory = data.get("inventory", {})
+	if not (character is Dictionary) or not (inventory is Dictionary):
+		return "Sauvegarde invalide (personnage illisible)."
+
+	var race_name := str(character.get("race", ""))
+	if not RaceDatabase.list_all_race_names().has(race_name):
+		return "Race inconnue dans la sauvegarde : « %s »." % race_name
+	var metier_code := str(character.get("metier", ""))
+	if metier_code != "" and not MetierDatabase.list_all_metier_short_codes().has(metier_code):
+		return "Métier inconnu dans la sauvegarde : « %s »." % metier_code
+
+	var stats: Dictionary = {}
+	var saved_stats = character.get("stats", {})
+	if not (saved_stats is Dictionary):
+		return "Sauvegarde invalide (caractéristiques)."
+	for stat in TowerManager.STAT_KEYS:
+		stats[stat] = clampi(int(saved_stats.get(stat, TowerManager.get_stat_default(stat))), 1, 99)
+
+	var where = data.get("position", {})
+	var zone_name := str(where.get("zone", "Plaine")) if where is Dictionary else "Plaine"
+	if not WorldMap.ZONES.has(zone_name):
+		zone_name = "Plaine"
+	var spawn := Vector2(float(where.get("x", 400)), float(where.get("y", 300))) if where is Dictionary else Vector2(400, 300)
+
+	var potions: Array = []
+	for entry in inventory.get("potions", []):
+		if entry is Dictionary:
+			potions.append(ItemSerializer.potion_from(entry))
+	var weapons: Array = []
+	for entry in inventory.get("weapons", []):
+		if entry is Dictionary:
+			weapons.append(ItemSerializer.weapon_from(entry))
+	var armors: Array = []
+	for entry in inventory.get("armors", []):
+		if entry is Dictionary:
+			armors.append(ItemSerializer.armor_from(entry))
+	var accessories: Array = []
+	for entry in inventory.get("accessories", []):
+		if entry is Dictionary:
+			accessories.append(ItemSerializer.accessory_from(entry))
+	var arrows: Array = []
+	for entry in inventory.get("arrows", []):
+		if entry is Dictionary:
+			arrows.append(ItemSerializer.arrow_from(entry))
+
+	var ingredients: Dictionary = {}
+	var saved_ingredients = inventory.get("ingredients", {})
+	if saved_ingredients is Dictionary:
+		for id in saved_ingredients.keys():
+			if not IngredientCatalog.get_data(str(id)).is_empty() and int(saved_ingredients[id]) > 0:
+				ingredients[str(id)] = int(saved_ingredients[id])
+
+	var quests: Dictionary = {}
+	var saved_quests = data.get("quests", {})
+	if saved_quests is Dictionary:
+		for id in saved_quests.keys():
+			var entry = saved_quests[id]
+			if QuestCatalog.get_data(str(id)).is_empty() or not (entry is Dictionary):
+				continue
+			var state := str(entry.get("state", ""))
+			if state in ["active", "complete", "done"]:
+				quests[str(id)] = {"state": state, "progress": maxi(0, int(entry.get("progress", 0)))}
+
+	var equipped = data.get("equipped", {})
+	if not (equipped is Dictionary):
+		equipped = {}
+	var equipped_accessories: Array = []
+	for ref in equipped.get("accessories", []):
+		var restored = _restore_equipped(ref, accessories, ItemSerializer.accessory_from)
+		if restored != null:
+			equipped_accessories.append(restored)
+
+	# Tout est valide : on applique.
+	party_character_name = str(character.get("name", "Aventurier"))
+	party_race_name = race_name
+	party_metier_short_code = metier_code
+	party_pretre_order = str(character.get("pretre_order", party_pretre_order))
+	party_stats = stats
+	party_base_hp = maxi(1, int(character.get("base_hp", 30)))
+	party_base_ea = maxi(0, int(character.get("base_ea", 6)))
+	party_level = clampi(int(character.get("level", 1)), 1, 999)
+	party_current_xp = maxi(0, int(character.get("xp", 0)))
+	party_xp_to_next_level = party_level * 100
+	party_gold = maxi(0, int(character.get("gold", 0)))
+	party_potions = potions
+	party_weapons = weapons
+	party_armors = armors
+	party_accessories = accessories
+	party_arrows = arrows
+	party_ingredients = ingredients
+	party_quests = quests
+	party_equipped_weapon = _restore_equipped(equipped.get("weapon", {}), weapons, ItemSerializer.weapon_from)
+	party_equipped_armor = _restore_equipped(equipped.get("armor", {}), armors, ItemSerializer.armor_from)
+	party_equipped_accessories = equipped_accessories
+	world_id = str(data.get("world_id", world_id))
+	current_zone_name = zone_name
+	player_spawn_position = spawn
+
+	character_created = true
+	_party_initialized = true
+	party_current_hp = maxi(1, int(character.get("hp", party_base_hp)))
+	party_current_ea = maxi(0, int(character.get("ea", party_base_ea)))
+	recalculate_party_bonuses()  # Recalcule PV/EA max avec l'équipement, puis plafonne les PV/EA courants.
+	combat_from_encounter = false
+	pending_encounter_enemies = []
+	last_loot_message = ""
+	return ""
+
+# Sauvegarde dans l'emplacement (1..SLOT_COUNT). Renvoie "" ou l'erreur.
+func save_to_slot(slot: int, position: Vector2 = Vector2(-1, -1)) -> String:
+	if not character_created:
+		return "Rien à sauvegarder : aucun personnage."
+	return WorldSave.write(slot, to_save_dict(position))
+
+# Charge un emplacement. Renvoie "" si tout va bien, sinon l'erreur. À
+# l'appelant de recharger la zone (voir reload_after_load).
+func load_from_slot(slot: int) -> String:
+	var result: Dictionary = WorldSave.read(slot)
+	if not bool(result["ok"]):
+		return str(result["error"])
+	return load_save_dict(result["data"])
+
+# Sauvegarde automatique (emplacement 0), à l'arrivée dans une zone.
+func autosave(position: Vector2 = Vector2(-1, -1)) -> void:
+	if not character_created:
+		return
+	var error: String = WorldSave.write(WorldSave.AUTO_SLOT, to_save_dict(position))
+	if error != "":
+		push_warning("WorldManager: sauvegarde automatique impossible : %s" % error)
+
+# Recharge la scène d'exploration (après un chargement).
+func reload_after_load() -> void:
+	get_tree().change_scene_to_file(zone_scene_path)

@@ -30,6 +30,8 @@ var _pretre_option: OptionButton
 var _preview_label: Label
 var _warning_label: Label
 var _validate_button: Button
+var _load_button: Button
+var _load_panel: SavePanel
 
 func _ready() -> void:
 	_creator.begin()
@@ -63,9 +65,20 @@ func _build_ui() -> void:
 	root.add_theme_constant_override("separation", 12)
 	margin.add_child(root)
 
-	var title := UITheme.section_title("Création du personnage", 28)
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	root.add_child(title)
+	var title_row := HBoxContainer.new()
+	root.add_child(title_row)
+	var title_spacer_left := Control.new()
+	title_spacer_left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_row.add_child(title_spacer_left)
+	title_row.add_child(UITheme.section_title("Création du personnage", 28))
+	var title_spacer_right := Control.new()
+	title_spacer_right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_row.add_child(title_spacer_right)
+	_load_button = Button.new()
+	_load_button.text = "Charger une partie"
+	_load_button.disabled = not WorldSave.any_save_exists()
+	_load_button.pressed.connect(func(): _load_panel.visible = true)
+	title_row.add_child(_load_button)
 
 	var columns := HBoxContainer.new()
 	columns.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -75,6 +88,7 @@ func _build_ui() -> void:
 	columns.add_child(_build_race_column())
 	columns.add_child(_build_center_column())
 	columns.add_child(_build_right_column())
+	_build_load_panel()
 
 	_warning_label = Label.new()
 	_warning_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -88,6 +102,16 @@ func _build_ui() -> void:
 	UITheme.style_primary_button(_validate_button)
 	_validate_button.pressed.connect(_on_validate)
 	root.add_child(_validate_button)
+
+func _build_load_panel() -> void:
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(center)
+	_load_panel = SavePanel.new()
+	_load_panel.mode = "load"
+	_load_panel.visible = false
+	center.add_child(_load_panel)
 
 func _panel(min_width: int) -> PanelContainer:
 	var panel := PanelContainer.new()
