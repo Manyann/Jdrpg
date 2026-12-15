@@ -8,14 +8,11 @@ class_name Alchemy
 # un Dictionary {id d'ingrédient: quantité}.
 #
 # RÈGLE : seules les potions "functional" (soin / mana) ayant un prix sont
-# fabricables.
-# Une recette coûte une Fiole + assez d'Herbes (soin) ou de Cristaux
-# (mana) pour valoir ~RECIPE_VALUE_RATIO du prix de la potion — fabriquer
-# revient donc moins cher qu'acheter, au prix d'un détour par l'atelier.
-# Ajuste RECIPE_VALUE_RATIO pour rééquilibrer d'un coup toutes les recettes.
+# fabricables, et seulement si au moins un ingrédient les cite dans sa
+# liste "uses" (voir IngredientCatalog.recipe_for_result). Une recette
+# demande 1 exemplaire de chaque ingrédient qui cite la potion : les
+# quantités ne figurent pas dans les données sources.
 # ============================================================
-
-const RECIPE_VALUE_RATIO := 0.4
 
 # Liste des potions fabricables : [{"data": dictionnaire du catalogue,
 # "recipe": {id: quantité}}, ...], dans l'ordre du catalogue.
@@ -28,18 +25,14 @@ static func craftable_potions() -> Array:
 		# objet spécial) : pas de recette.
 		if data.get("price", 0) <= 0:
 			continue
-		result.append({"data": data, "recipe": recipe_for(data)})
+		var recipe = recipe_for(data)
+		if recipe.is_empty():
+			continue
+		result.append({"data": data, "recipe": recipe})
 	return result
 
 static func recipe_for(potion_data: Dictionary) -> Dictionary:
-	var main_id = "cristal" if potion_data.has("mana_amount") else "herbe"
-	var flask_price = IngredientCatalog.get_data("fiole").get("price", 3)
-	var main_price = IngredientCatalog.get_data(main_id).get("price", 4)
-
-	var budget = potion_data.get("price", 0) * RECIPE_VALUE_RATIO
-	var main_count = max(1, int(round((budget - flask_price) / float(main_price))))
-
-	return {"fiole": 1, main_id: main_count}
+	return IngredientCatalog.recipe_for_result(potion_data.get("name", ""))
 
 # Texte lisible d'une recette ("Fiole vide x1, Herbe médicinale x2").
 static func recipe_text(recipe: Dictionary) -> String:
@@ -52,5 +45,5 @@ static func recipe_text(recipe: Dictionary) -> String:
 static func recipe_cost(recipe: Dictionary) -> int:
 	var total := 0
 	for id in recipe.keys():
-		total += IngredientCatalog.get_data(id).get("price", 0) * recipe[id]
+		total += IngredientCatalog.buy_price(id, recipe[id])
 	return total

@@ -321,10 +321,11 @@ func finish_encounter_combat(victory: bool, surviving_hp: int, surviving_ea: int
 		add_gold(loot_gold)
 		add_experience(30)
 
-		# Butin d'ingrédients (voir IngredientCatalog.DROPS). Le Chasseur
+		# Butin d'ingrédients / métaux / gemmes selon la zone du combat (voir
+		# IngredientCatalog.roll_loot). Le Chasseur
 		# de trésor (CT) a +10 points sur chaque chance.
 		var ingredient_bonus = 10 if party_metier_short_code == "CT" else 0
-		var ingredient_loot = IngredientCatalog.roll_loot(pending_encounter_enemies, ingredient_bonus)
+		var ingredient_loot = IngredientCatalog.roll_loot(pending_encounter_enemies, return_zone_name, ingredient_bonus)
 		for ingredient_id in ingredient_loot.keys():
 			add_ingredient(ingredient_id, ingredient_loot[ingredient_id])
 		last_loot_message = "Butin : %d Or" % loot_gold

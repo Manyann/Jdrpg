@@ -1241,9 +1241,10 @@ func _build_craft_panel(canvas: CanvasLayer) -> void:
 	vbox.add_child(tabs_row)
 
 	var tab_group = ButtonGroup.new()
-	for tab in ["recipes", "ingredients"]:
+	var tab_labels := {"recipes": "Recettes", "ingredients": "Ingrédients", "sell": "Vendre"}
+	for tab in ["recipes", "ingredients", "sell"]:
 		var tab_button = Button.new()
-		tab_button.text = "Recettes" if tab == "recipes" else "Ingrédients"
+		tab_button.text = tab_labels[tab]
 		tab_button.toggle_mode = true
 		tab_button.button_group = tab_group
 		tab_button.custom_minimum_size = Vector2(110, 34)
@@ -1288,6 +1289,8 @@ func _refresh_craft_panel() -> void:
 
 	if _craft_tab == "ingredients":
 		_populate_craft_ingredients()
+	elif _craft_tab == "sell":
+		_populate_craft_sell()
 	else:
 		_populate_craft_recipes()
 
@@ -1323,25 +1326,62 @@ func _add_craft_row(index: int, text: String, buttons: Array) -> void:
 		row.add_child(button)
 
 func _populate_craft_ingredients() -> void:
-	var items = IngredientCatalog.get_all()
+	var items = IngredientCatalog.shop_items()
 	for i in range(items.size()):
 		var item = items[i]
 		var id: String = item["id"]
-		var price: int = item["price"]
 		var buttons: Array = []
 		for amount in [1, 5, 10]:
+			var cost: int = IngredientCatalog.buy_price(id, amount)
 			buttons.append({
-				"text": "x%d  %dOr" % [amount, price * amount],
-				"enabled": WorldManager.party_gold >= price * amount,
+				"text": "x%d  %dOr" % [amount, cost],
+				"enabled": WorldManager.party_gold >= cost,
 				"callback": func(): _buy_ingredient(id, amount),
 			})
-		_add_craft_row(i, "%s  (possédé : %d)" % [item["name"], WorldManager.get_ingredient_count(id)], buttons)
+		_add_craft_row(i, "%s  (%s, possédé : %d)" % [item["name"], item["zone"], WorldManager.get_ingredient_count(id)], buttons)
 
 func _buy_ingredient(id: String, amount: int = 1) -> void:
-	var price: int = IngredientCatalog.get_data(id).get("price", 0) * amount
+	var price: int = IngredientCatalog.buy_price(id, amount)
 	if not WorldManager.spend_gold(price):
 		return
 	WorldManager.add_ingredient(id, amount)
+	_after_craft_change()
+
+# Onglet "Vendre" : l'alchimiste rachète toute matière possédée (ingrédients,
+# métaux, gemmes) à moitié prix.
+func _populate_craft_sell() -> void:
+	var owned: Array = []
+	for id in WorldManager.party_ingredients.keys():
+		if WorldManager.get_ingredient_count(id) > 0:
+			owned.append(id)
+	if owned.is_empty():
+		_add_craft_row(0, "Tu ne possèdes aucune matière à vendre.", [])
+		return
+	for i in range(owned.size()):
+		var id: String = owned[i]
+		var count: int = WorldManager.get_ingredient_count(id)
+		var unit: int = IngredientCatalog.sell_price(id, 1)
+		_add_craft_row(i, "%s  x%d  (%d Or pièce)" % [IngredientCatalog.name_of(id), count, unit], [
+			{
+				"text": "x1",
+				"enabled": unit > 0,
+				"callback": func(): _sell_ingredient(id, 1),
+				"tooltip": "" if unit > 0 else "Trop peu de valeur pour être rachetée à l'unité.",
+			},
+			{
+				"text": "Tout  %dOr" % IngredientCatalog.sell_price(id, count),
+				"enabled": IngredientCatalog.sell_price(id, count) > 0,
+				"callback": func(): _sell_ingredient(id, count),
+			},
+		])
+
+func _sell_ingredient(id: String, amount: int) -> void:
+	var count = WorldManager.get_ingredient_count(id)
+	amount = min(amount, count)
+	if amount <= 0:
+		return
+	WorldManager.consume_ingredients({id: amount})
+	WorldManager.add_gold(IngredientCatalog.sell_price(id, amount))
 	_after_craft_change()
 
 func _populate_craft_recipes() -> void:
@@ -1354,12 +1394,19 @@ func _populate_craft_recipes() -> void:
 		if potion == null:
 			continue
 		var can_craft = WorldManager.has_ingredients(recipe)
-		_add_craft_row(i, "%s\n%s" % [potion.get_display_text(), Alchemy.recipe_text(recipe)], [{
+		_add_craft_row(i, "%s\n%s" % [potion.get_display_text(), _recipe_progress_text(recipe)], [{
 			"text": "Créer",
 			"enabled": can_craft,
 			"callback": func(): _craft_potion(data, recipe),
 			"tooltip": "" if can_craft else "Il te manque des ingrédients (onglet Ingrédients).",
 		}])
+
+# "Croc de chien sauvage 1/1, Défense de sanglier 0/1" : possédé / requis.
+func _recipe_progress_text(recipe: Dictionary) -> String:
+	var parts: Array = []
+	for id in recipe.keys():
+		parts.append("%s %d/%d" % [IngredientCatalog.name_of(id), WorldManager.get_ingredient_count(id), recipe[id]])
+	return ", ".join(parts)
 
 # Fabrique une potion : consomme la recette, ajoute la potion à l'inventaire.
 func _craft_potion(data: Dictionary, recipe: Dictionary) -> void:
