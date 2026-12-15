@@ -25,3 +25,38 @@ static func get_data(id: String) -> Dictionary:
 
 static func name_of(id: String) -> String:
 	return get_data(id).get("name", id)
+
+
+# ------------------------------------------------------------
+# Butin de combat
+# ------------------------------------------------------------
+# Chances (en %) qu'UN ennemi vaincu lâche chaque ingrédient. Un ennemi
+# absent de DROPS utilise DEFAULT_DROPS. Les quantités lâchées sont
+# tirées entre 1 et max_amount (par défaut 1).
+const DEFAULT_DROPS: Dictionary = {"herbe": 35, "fiole": 25, "cristal": 10}
+
+const DROPS: Dictionary = {
+	"Orc": {"herbe": 45, "fiole": 30, "cristal": 8},
+}
+
+static func drop_table_for(enemy_name: String) -> Dictionary:
+	return DROPS.get(enemy_name, DEFAULT_DROPS)
+
+# Tire le butin d'ingrédients pour une liste de noms d'ennemis vaincus.
+# Renvoie {id_ingrédient: quantité}. `bonus_percent` s'ajoute à chaque
+# chance (ex. bonus de métier).
+static func roll_loot(enemy_names: Array, bonus_percent: int = 0) -> Dictionary:
+	var loot: Dictionary = {}
+	for enemy_name in enemy_names:
+		var table = drop_table_for(str(enemy_name))
+		for id in table.keys():
+			if randi() % 100 < int(table[id]) + bonus_percent:
+				loot[id] = loot.get(id, 0) + 1
+	return loot
+
+# Texte lisible : "2x Herbe médicinale, 1x Fiole vide".
+static func loot_text(loot: Dictionary) -> String:
+	var parts: Array = []
+	for id in loot.keys():
+		parts.append("%dx %s" % [loot[id], name_of(id)])
+	return ", ".join(parts)

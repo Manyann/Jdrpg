@@ -349,6 +349,21 @@ func _apply_obstacle_tiles() -> void:
 				var tile = rock_variants[randi() % rock_variants.size()]
 				_terrain_tilemap.set_cell(Vector2i(x, y), source_id, tile)
 
+var _loot_label: Label
+
+# Affiche une fois le butin du dernier combat, puis le masque.
+func _show_pending_loot() -> void:
+	if WorldManager.last_loot_message == "":
+		return
+	_loot_label.text = WorldManager.last_loot_message
+	WorldManager.last_loot_message = ""
+	_loot_label.modulate.a = 1.0
+	_loot_label.visible = true
+	var tween = create_tween()
+	tween.tween_interval(4.0)
+	tween.tween_property(_loot_label, "modulate:a", 0.0, 1.0)
+	tween.tween_callback(func(): _loot_label.visible = false)
+
 func _build_ui() -> void:
 	var canvas = CanvasLayer.new()
 	add_child(canvas)
@@ -362,6 +377,17 @@ func _build_ui() -> void:
 	_zone_label.text = "Zone : %s" % zone_data.get("display_name", WorldManager.current_zone_name)
 	_zone_label.add_theme_font_size_override("font_size", 20)
 	margin.add_child(_zone_label)
+
+	# Bandeau de butin (affiché quelques secondes après un combat gagné).
+	_loot_label = Label.new()
+	_loot_label.add_theme_font_size_override("font_size", 18)
+	_loot_label.add_theme_color_override("font_color", Color(1.0, 0.9, 0.5))
+	_loot_label.add_theme_color_override("font_outline_color", Color(0, 0, 0))
+	_loot_label.add_theme_constant_override("outline_size", 6)
+	_loot_label.position = Vector2(16, 48)
+	_loot_label.visible = false
+	canvas.add_child(_loot_label)
+	_show_pending_loot()
 
 	# PRESET_CENTER seul n'aligne que le coin haut-gauche du panneau sur
 	# le centre de l'écran (il continue de s'étendre vers la droite/le

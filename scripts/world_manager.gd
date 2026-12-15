@@ -320,6 +320,16 @@ func finish_encounter_combat(victory: bool, surviving_hp: int, surviving_ea: int
 
 		add_gold(loot_gold)
 		add_experience(30)
+
+		# Butin d'ingrédients (voir IngredientCatalog.DROPS). Le Chasseur
+		# de trésor (CT) a +10 points sur chaque chance.
+		var ingredient_bonus = 10 if party_metier_short_code == "CT" else 0
+		var ingredient_loot = IngredientCatalog.roll_loot(pending_encounter_enemies, ingredient_bonus)
+		for ingredient_id in ingredient_loot.keys():
+			add_ingredient(ingredient_id, ingredient_loot[ingredient_id])
+		last_loot_message = "Butin : %d Or" % loot_gold
+		if not ingredient_loot.is_empty():
+			last_loot_message += ", " + IngredientCatalog.loot_text(ingredient_loot)
 	else:
 		# Défaite : réapparition au village avec la moitié des PV, EA
 		# pleine. Pas d'écran "Game Over" pour l'instant.
@@ -340,6 +350,10 @@ func finish_encounter_combat(victory: bool, surviving_hp: int, surviving_ea: int
 # ennemis affronter, et où revenir une fois le combat terminé. Pas
 # encore lus par la scène de combat (à brancher à l'étape suivante).
 var pending_encounter_enemies: Array = []
+
+# Résumé du butin du dernier combat gagné, affiché une fois par la zone
+# au retour de l'exploration (puis vidé).
+var last_loot_message: String = ""
 var return_zone_name: String = ""
 var return_position: Vector2 = Vector2.ZERO
 
