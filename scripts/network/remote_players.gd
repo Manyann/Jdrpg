@@ -13,7 +13,8 @@ const IDLE_DISTANCE := 2.0
 const COMBAT_SUFFIX := "  [combat]"
 
 var zone_name: String = ""
-# Fabrique d'avatar : Callable() -> ExplorerAvatar (voir Zone._make_avatar_node).
+# Fabrique d'avatar : Callable(race: String) -> ExplorerAvatar (voir
+# Zone._make_avatar_node) ; l'avatar prend l'apparence de la race du joueur.
 var avatar_factory: Callable
 
 # peer_id -> {"avatar": ExplorerAvatar, "label": Label, "moving": bool}
@@ -38,7 +39,7 @@ func _process(delta: float) -> void:
 			_nodes.erase(peer)
 
 func _spawn(peer: int, info: Dictionary) -> void:
-	var avatar: ExplorerAvatar = avatar_factory.call()
+	var avatar: ExplorerAvatar = avatar_factory.call(str(info.get("race", "")))
 	avatar.position = info.get("pos", Vector2.ZERO)
 	add_child(avatar)
 	var label := Label.new()
@@ -48,7 +49,8 @@ func _spawn(peer: int, info: Dictionary) -> void:
 	label.add_theme_constant_override("outline_size", 5)
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.custom_minimum_size = Vector2(160, 0)
-	label.position = Vector2(-80, -150)
+	var head := RaceSprites.explorer_head_height(str(info.get("race", "")))
+	label.position = Vector2(-80, -(head if head > 0.0 else 128.0) - 28.0)
 	avatar.add_child(label)
 	_nodes[peer] = {"avatar": avatar, "label": label, "moving": false}
 

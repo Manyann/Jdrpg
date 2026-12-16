@@ -88,3 +88,40 @@ static func apply(unit, race_name: String) -> bool:
 		unit._setup_sprite()
 	unit.queue_redraw()
 	return true
+
+
+# ---------- Exploration ----------
+
+# Facteur appliqué à l'échelle de combat d'une race pour l'avatar de la zone
+# d'exploration : un Humain y mesure environ 90 px de haut (la tuile fait
+# 128x64 px). Les écarts de taille entre races sont conservés.
+const EXPLORER_SCALE := 1.5
+
+# Hauteur à l'écran (pieds -> sommet de la tête) de l'avatar d'exploration
+# d'une race, 0.0 si elle n'a pas de feuille. Sert à placer le nom au-dessus.
+static func explorer_head_height(race_name: String) -> float:
+	if not SHEETS.has(race_name):
+		return 0.0
+	var cfg: Dictionary = SHEETS[race_name]
+	return float(cfg["head"]) * float(cfg["scale"]) * EXPLORER_SCALE
+
+# Remplace le sprite d'un ExplorerAvatar par celui de la race. Renvoie false
+# (et ne touche à rien) si la race n'a pas de feuille.
+static func apply_to_avatar(avatar, race_name: String) -> bool:
+	if not has_sheet(race_name):
+		return false
+	var cfg: Dictionary = SHEETS[race_name]
+	var scale := float(cfg["scale"]) * EXPLORER_SCALE
+	if avatar._sprite != null:  # Déjà construit : on repart de zéro.
+		avatar._sprite.queue_free()
+		avatar._sprite = null
+	avatar.sprite_sheet = load(DIR + str(cfg["file"]))
+	avatar.sprite_frame_size = FRAME
+	avatar.sprite_scale = scale
+	avatar.sprite_y_offset = FOOT_PX * scale  # Pieds au point de l'avatar.
+	avatar.sprite_smooth = true
+	avatar.sprite_animations = build_animations(int(cfg["death"]))
+	if avatar.is_inside_tree():
+		avatar._setup_sprite()
+	avatar.queue_redraw()
+	return true

@@ -83,10 +83,16 @@ func _clean_name(raw) -> String:
 	var text := str(raw).strip_edges().substr(0, MAX_NAME_LENGTH)
 	return text if text != "" else "Aventurier"
 
+# Une race inconnue (client modifié, version différente) devient "" : l'avatar
+# garde alors l'apparence par défaut.
+func _clean_race(raw) -> String:
+	var race_name := str(raw)
+	return race_name if RaceDatabase.list_all_race_names().has(race_name) else ""
+
 func _make_entry(profile: Dictionary, zone: String = "", pos: Vector2 = Vector2.ZERO) -> Dictionary:
 	return {
 		"name": _clean_name(profile.get("name", "")),
-		"race": str(profile.get("race", "")),
+		"race": _clean_race(profile.get("race", "")),
 		"level": int(profile.get("level", 1)),
 		"zone": zone,
 		"pos": pos,

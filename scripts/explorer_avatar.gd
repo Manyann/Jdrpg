@@ -21,6 +21,9 @@ class_name ExplorerAvatar
 @export var sprite_scale: float = 2.0
 @export var sprite_y_offset: float = 0.0
 
+## Lissage linéaire (sprites peints en haute définition, comme ceux des races).
+@export var sprite_smooth: bool = false
+
 ## Dictionnaire d'animations (voir UnitDatabase.build_sprite_animations)
 ## — typiquement rempli avec celles d'une classe existante (Barbare par
 ## défaut) pour ne pas dupliquer la configuration.
@@ -69,6 +72,8 @@ func _setup_sprite() -> void:
 	_sprite = AnimatedSprite2D.new()
 	_sprite.sprite_frames = frames
 	_sprite.scale = Vector2(sprite_scale, sprite_scale)
+	if sprite_smooth:
+		_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 
 	# Même correction "pieds au centre" que pour les unités de combat.
 	var full_height = sprite_frame_size.y * sprite_scale

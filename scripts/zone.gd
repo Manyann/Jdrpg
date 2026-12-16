@@ -219,13 +219,15 @@ func _roll_merchant_stock(npc: Npc) -> void:
 # animations de AVATAR_TEMPLATE (voir UnitDatabase) — réutilise donc
 # directement ce qui a déjà été mis en place pour le combat.
 func _setup_avatar() -> void:
-	avatar = _make_avatar_node()
+	avatar = _make_avatar_node(WorldManager.party_race_name if WorldManager.character_created else "")
 	avatar.position = WorldManager.player_spawn_position
 	add_child(avatar)
 
-# Construit un avatar d'exploration (sprite du gabarit AVATAR_TEMPLATE),
-# sans l'ajouter à la scène. Sert au joueur local et aux joueurs distants.
-func _make_avatar_node() -> ExplorerAvatar:
+# Construit un avatar d'exploration, sans l'ajouter à la scène. Sert au joueur
+# local et aux joueurs distants. Avec une race ("Nain"...) qui a une feuille de
+# sprites, l'avatar prend l'apparence de cette race ; sinon celle du gabarit
+# AVATAR_TEMPLATE.
+func _make_avatar_node(race_name: String = "") -> ExplorerAvatar:
 	var node := ExplorerAvatar.new()
 	var stats = UnitDatabase.get_base_stats(AVATAR_TEMPLATE)
 	var sprite_data = stats.get("sprite", null)
@@ -240,6 +242,8 @@ func _make_avatar_node() -> ExplorerAvatar:
 			node.sprite_scale = sprite_data.get("scale", 2.0)
 			node.sprite_y_offset = sprite_data.get("y_offset", 0.0)
 			node.sprite_animations = UnitDatabase.build_sprite_animations(AVATAR_TEMPLATE)
+	if race_name != "":
+		RaceSprites.apply_to_avatar(node, race_name)
 	return node
 
 # Joueurs distants de la session multijoueur (voir WorldSession).
