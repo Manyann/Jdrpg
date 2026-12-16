@@ -123,3 +123,8 @@ func _draw() -> void:
 
 	var font = ThemeDB.fallback_font
 	draw_string(font, Vector2(-40, -26), npc_name, HORIZONTAL_ALIGNMENT_CENTER, 80, 14, Color.WHITE)
+
+## Atelier proposé par ce PNJ quand son service est "craft" (voir
+## WorkshopCatalog.WORKSHOPS) : "alchimie", "forge", "orfevrerie", "trappeur"
+## ou "artisan".
+var workshop: String = "alchimie"

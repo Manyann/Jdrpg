@@ -135,6 +135,8 @@ var _quest_items_container: VBoxContainer
 var _craft_panel: PanelContainer
 var _craft_gold_label: Label
 var _craft_items_container: VBoxContainer
+var _craft_workshop: String = "alchimie"
+var _craft_title: Label
 var _craft_tab: String = "recipes"  # "recipes" ou "ingredients"
 var _craft_tab_buttons: Dictionary = {}
 
@@ -174,6 +176,7 @@ func _setup_npcs() -> void:
 		npc.shop_kinds = npc_data.get("shop_kinds", npc.shop_kinds)
 		npc.shop_title = npc_data.get("shop_title", npc.shop_title)
 		npc.service = npc_data.get("service", "")
+		npc.workshop = npc_data.get("workshop", "alchimie")
 		npc.marker_color = npc_data.get("marker_color", npc.marker_color)
 		npc.position = npc_data.get("position", Vector2.ZERO)
 		add_child(npc)
@@ -1220,7 +1223,7 @@ func _open_npc_service(npc: Npc) -> void:
 	if not npc.shop_stock.is_empty():
 		_open_shop(npc)
 	elif npc.service == "craft":
-		_open_craft()
+		_open_craft(npc.workshop)
 	elif npc.service == "quests":
 		_open_quest_board()
 
@@ -1405,10 +1408,10 @@ func _build_craft_panel(canvas: CanvasLayer) -> void:
 	var header_row = HBoxContainer.new()
 	vbox.add_child(header_row)
 
-	var title = Label.new()
-	title.text = "Atelier d'alchimie"
-	title.add_theme_font_size_override("font_size", 18)
-	header_row.add_child(title)
+	_craft_title = Label.new()
+	_craft_title.text = "Atelier d'alchimie"
+	_craft_title.add_theme_font_size_override("font_size", 18)
+	header_row.add_child(_craft_title)
 
 	var header_spacer = Control.new()
 	header_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1451,7 +1454,9 @@ func _build_craft_panel(canvas: CanvasLayer) -> void:
 	close_button.pressed.connect(_close_craft)
 	vbox.add_child(close_button)
 
-func _open_craft() -> void:
+func _open_craft(workshop: String = "alchimie") -> void:
+	_craft_workshop = workshop
+	_craft_title.text = WorkshopCatalog.label_of(workshop)
 	_craft_tab = "recipes"
 	_craft_tab_buttons["recipes"].button_pressed = true
 	_craft_panel.visible = true
@@ -1568,21 +1573,41 @@ func _sell_ingredient(id: String, amount: int) -> void:
 	_after_craft_change()
 
 func _populate_craft_recipes() -> void:
-	var recipes = Alchemy.craftable_potions()
+	var allowed: bool = WorldManager.can_use_workshop(_craft_workshop)
+	var offset := 0
+	if not allowed:
+		_add_craft_row(0, "Tu peux regarder, mais ce travail est réservé à : %s." % WorkshopCatalog.access_text(_craft_workshop), [])
+		offset = 1
+	var recipes: Array = WorkshopCatalog.entries(_craft_workshop)
 	for i in range(recipes.size()):
-		var entry = recipes[i]
-		var data: Dictionary = entry["data"]
-		var recipe: Dictionary = entry["recipe"]
-		var potion = ShopGenerator.build_potion_from_data(data)
-		if potion == null:
+		var entry: Dictionary = recipes[i]
+		var item = WorkshopCatalog.build_item(entry)
+		if item == null:
 			continue
-		var can_craft = WorldManager.has_ingredients(recipe)
-		_add_craft_row(i, "%s\n%s" % [potion.get_display_text(), _recipe_progress_text(recipe)], [{
+		var recipe: Dictionary = entry["recipe"]
+		var can_craft: bool = allowed and WorldManager.has_ingredients(recipe)
+		var tooltip := ""
+		if not allowed:
+			tooltip = "Réservé à : %s" % WorkshopCatalog.access_text(_craft_workshop)
+		elif not can_craft:
+			tooltip = "Il te manque des ingrédients (onglet Ingrédients)."
+		var entry_id: String = entry["id"]
+		var callback: Callable
+		if _craft_workshop == "alchimie":
+			var data: Dictionary = entry["data"]
+			callback = func(): _craft_potion(data, recipe)
+		else:
+			callback = func(): _craft_entry(entry_id)
+		_add_craft_row(i + offset, "%s\n%s" % [item.get_display_text(), _recipe_progress_text(recipe)], [{
 			"text": "Créer",
 			"enabled": can_craft,
-			"callback": func(): _craft_potion(data, recipe),
-			"tooltip": "" if can_craft else "Il te manque des ingrédients (onglet Ingrédients).",
+			"callback": callback,
+			"tooltip": tooltip,
 		}])
+
+func _craft_entry(entry_id: String) -> void:
+	if WorldManager.craft_item(_craft_workshop, entry_id) == "":
+		_after_craft_change()
 
 # "Croc de chien sauvage 1/1, Défense de sanglier 0/1" : possédé / requis.
 func _recipe_progress_text(recipe: Dictionary) -> String:
@@ -1593,6 +1618,8 @@ func _recipe_progress_text(recipe: Dictionary) -> String:
 
 # Fabrique une potion : consomme la recette, ajoute la potion à l'inventaire.
 func _craft_potion(data: Dictionary, recipe: Dictionary) -> void:
+	if not WorldManager.can_use_workshop("alchimie"):
+		return
 	var potion = ShopGenerator.build_potion_from_data(data)
 	if potion == null or not WorldManager.consume_ingredients(recipe):
 		return

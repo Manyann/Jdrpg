@@ -174,7 +174,11 @@ static func price_of(id: String) -> float:
 # Normalise un nom pour comparer les données entre elles (apostrophes
 # typographiques, casse, variantes d'orthographe de la source).
 static func _norm(text: String) -> String:
-	return text.replace("\u2019", "'").to_lower().replace("berserk", "berzerk").strip_edges()
+	var result := text.replace("\u2019", "'").to_lower().replace("berserk", "berzerk").strip_edges()
+	# Accents ignorés (« Fleche » / « Flèche ») et accord de « éthérée ».
+	for accent in {"é": "e", "è": "e", "ê": "e", "à": "a", "ù": "u", "ô": "o", "î": "i", "ï": "i", "ç": "c"}.keys():
+		result = result.replace(accent, {"é": "e", "è": "e", "ê": "e", "à": "a", "ù": "u", "ô": "o", "î": "i", "ï": "i", "ç": "c"}[accent])
+	return result.replace("etheree", "ethere")
 
 # Recette d'un objet : {id d'ingrédient: 1} pour chaque ingrédient dont la
 # liste "uses" contient l'objet. Les quantités ne sont pas dans les données :

@@ -287,6 +287,42 @@ func take_level_up_notes() -> Array:
 	level_up_notes = []
 	return notes
 
+# ----- Ateliers du village (voir WorkshopCatalog) -----
+
+# Le personnage a-t-il accès à cet atelier ? Sans personnage créé (partie de
+# test / ancienne partie), tout est ouvert.
+func can_use_workshop(workshop: String) -> bool:
+	if not character_created:
+		return true
+	return WorkshopCatalog.can_use(workshop, party_race_name, party_metier_chain)
+
+# Fabrique l'objet `entry_id` de l'atelier : vérifie l'accès, consomme les
+# ingrédients et range l'objet. Renvoie "" si tout va bien, sinon la raison.
+func craft_item(workshop: String, entry_id: String) -> String:
+	if not can_use_workshop(workshop):
+		return "Réservé à : %s" % WorkshopCatalog.access_text(workshop)
+	var entry: Dictionary = WorkshopCatalog.find_entry(workshop, entry_id)
+	if entry.is_empty():
+		return "Recette inconnue"
+	var item = WorkshopCatalog.build_item(entry)
+	if item == null:
+		return "Objet non fabricable"
+	if not has_ingredients(entry["recipe"]):
+		return "Il manque des ingrédients"
+	consume_ingredients(entry["recipe"])
+	match str(entry["kind"]):
+		"weapon":
+			party_weapons.append(item)
+		"armor":
+			party_armors.append(item)
+		"accessory":
+			party_accessories.append(item)
+		"arrow":
+			party_arrows.append(item)
+		"potion":
+			party_potions.append(item)
+	return ""
+
 # Vrai s'il reste quelque chose à choisir (voir level_up_panel.gd).
 func has_level_up_choices() -> bool:
 	return party_stat_points_free > 0 or party_combat_points_free > 0 or pending_metier_tier() > 0
