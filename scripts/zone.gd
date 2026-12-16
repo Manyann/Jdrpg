@@ -64,6 +64,8 @@ var avatar: ExplorerAvatar
 var _remote_players: RemotePlayers
 var _mp_panel: MultiplayerPanel
 var _save_panel: SavePanel
+var _level_panel: LevelUpPanel
+var _level_button: Button
 var _save_button: Button
 var _mp_button: Button
 var _mp_sync_timer: float = 0.0
@@ -546,7 +548,12 @@ func _refresh_status_bar() -> void:
 	_level_label.text = "Niveau %d" % WorldManager.party_level
 	_xp_bar.max_value = WorldManager.party_xp_to_next_level
 	_xp_bar.value = WorldManager.party_current_xp
-	_xp_label.text = "%d / %d XP" % [WorldManager.party_current_xp, WorldManager.party_xp_to_next_level]
+	if WorldManager.party_level >= LevelUp.MAX_LEVEL:
+		_xp_bar.max_value = 1
+		_xp_bar.value = 1
+		_xp_label.text = "Niveau maximum"
+	else:
+		_xp_label.text = "%d / %d XP" % [WorldManager.party_current_xp, WorldManager.party_xp_to_next_level]
 
 	_hp_bar.max_value = WorldManager.party_max_hp
 	_hp_bar.value = WorldManager.party_current_hp
@@ -832,8 +839,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		_toggle_save_panel()
 		return
 
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F4:
+		_toggle_level_panel()
+		return
+
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_E:
-		if _mp_panel.visible or _save_panel.visible:
+		if _mp_panel.visible or _save_panel.visible or _level_panel.visible:
 			return
 		if _in_dialogue:
 			_advance_dialogue()
@@ -865,7 +876,7 @@ func _process(delta: float) -> void:
 	_update_nearby_npc()
 	_sync_multiplayer(delta)
 
-	if _in_dialogue or _shop_panel.visible or _craft_panel.visible or _quest_panel.visible or _mp_panel.visible or _save_panel.visible:
+	if _in_dialogue or _shop_panel.visible or _craft_panel.visible or _quest_panel.visible or _mp_panel.visible or _save_panel.visible or _level_panel.visible:
 		return  # On ne bouge pas pendant un dialogue/boutique/atelier/tableau.
 
 	var movement = Vector2.ZERO
@@ -951,6 +962,48 @@ func _build_multiplayer_ui(canvas: CanvasLayer) -> void:
 	_save_panel.visible = false
 	_save_panel.position_provider = func(): return avatar.position
 	save_center.add_child(_save_panel)
+
+	# Fenêtre « Personnage » (montée de niveau) : s'ouvre toute seule à une montée de niveau.
+	_level_button = Button.new()
+	_level_button.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_level_button.offset_left = -190
+	_level_button.offset_right = -14
+	_level_button.offset_top = 88
+	_level_button.offset_bottom = 120
+	_level_button.focus_mode = Control.FOCUS_NONE
+	_level_button.pressed.connect(_toggle_level_panel)
+	canvas.add_child(_level_button)
+
+	var level_center := CenterContainer.new()
+	level_center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	level_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	canvas.add_child(level_center)
+	_level_panel = LevelUpPanel.new()
+	_level_panel.visible = false
+	_level_panel.changed.connect(_refresh_level_button)
+	_level_panel.closed.connect(_refresh_level_button)
+	level_center.add_child(_level_panel)
+	WorldManager.leveled_up.connect(_on_leveled_up)
+	_refresh_level_button()
+	if not WorldManager.level_up_notes.is_empty():
+		_level_panel.visible = true  # Niveau gagné pendant un combat : on l'annonce à l'arrivée.
+
+func _exit_tree() -> void:
+	if WorldManager.leveled_up.is_connected(_on_leveled_up):
+		WorldManager.leveled_up.disconnect(_on_leveled_up)
+
+func _on_leveled_up(_level: int) -> void:
+	_refresh_status_bar()
+	_refresh_level_button()
+	if _level_panel != null and not _level_panel.visible:
+		_level_panel.visible = true
+
+func _toggle_level_panel() -> void:
+	_level_panel.visible = not _level_panel.visible
+	_refresh_level_button()
+
+func _refresh_level_button() -> void:
+	_level_button.text = "Personnage [F4]%s" % (" !" if WorldManager.has_level_up_choices() else "")
 
 func _toggle_multiplayer_panel() -> void:
 	_mp_panel.visible = not _mp_panel.visible

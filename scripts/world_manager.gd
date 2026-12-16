@@ -124,6 +124,23 @@ var party_stats: Dictionary = {}
 var party_base_hp: int = 0
 var party_base_ea: int = 0
 
+# ---------- Montée de niveau (voir LevelUp) ----------
+## Filière de métiers choisie, du métier de base (niveau 1) vers le plus avancé.
+## party_metier_short_code est toujours le dernier (le métier actuel).
+var party_metier_chain: Array = []
+## Points gagnés en montant de niveau et pas encore dépensés.
+var party_stat_points_free: int = 0     # +1 caractéristique (niveaux 2-5-8)
+var party_combat_points_free: int = 0   # +1 attaque OU parade (niveaux 3-6-9)
+var party_attack_bonus: int = 0
+var party_parade_bonus: int = 0
+var party_destin_points: int = 0        # niveaux 3-6 ; leur emploi viendra plus tard
+## Tirage des dés de vie (remplaçable dans les tests pour fixer les résultats).
+var level_rng := RandomNumberGenerator.new()
+## Textes de la dernière montée de niveau, à afficher une fois (voir take_level_up_notes).
+var level_up_notes: Array = []
+
+signal leveled_up(new_level: int)
+
 func needs_character_creation() -> bool:
 	return creation_required and not character_created
 
@@ -138,6 +155,13 @@ func create_character(data: Dictionary) -> void:
 	party_stats = Dictionary(data.get("stats", {})).duplicate()
 	party_base_hp = int(data.get("base_hp", 50))
 	party_base_ea = int(data.get("base_ea", 6))
+	party_metier_chain = [party_metier_short_code] if party_metier_short_code != "" else []
+	party_stat_points_free = 0
+	party_combat_points_free = 0
+	party_attack_bonus = 0
+	party_parade_bonus = 0
+	party_destin_points = LevelUp.start_destin(party_race_name)
+	level_up_notes = []
 
 	party_level = 1
 	party_current_xp = 0
@@ -172,8 +196,9 @@ func apply_character_to_unit(unit) -> void:
 	unit.base_max_ea = party_base_ea
 	unit.progression_managed = true
 	unit.base_max_pm = TowerManager.ADVENTURER_BASE_PM
-	unit.base_attack_stat = TowerManager.ADVENTURER_BASE_ATTACK
-	unit.base_parade_stat = TowerManager.ADVENTURER_BASE_PARADE
+	unit.base_attack_stat = TowerManager.ADVENTURER_BASE_ATTACK + party_attack_bonus
+	unit.base_parade_stat = TowerManager.ADVENTURER_BASE_PARADE + party_parade_bonus
+	unit.level = party_level
 	unit.has_ambidextrie = false
 	unit.spells = []
 	unit.off_hand_weapon = null
@@ -186,7 +211,11 @@ func apply_character_to_unit(unit) -> void:
 	unit.base_adresse_stat = int(party_stats.get("adresse", unit.base_adresse_stat))
 	unit.base_force_stat = int(party_stats.get("force", unit.base_force_stat))
 	unit.base_chance_stat = int(party_stats.get("chance", unit.base_chance_stat))
-	if party_metier_short_code != "":
+	if not party_metier_chain.is_empty():
+		var top_first: Array = party_metier_chain.duplicate()
+		top_first.reverse()  # Le métier actuel d'abord, puis ses ancêtres.
+		unit.forced_metier_chain = top_first
+	elif party_metier_short_code != "":
 		unit.forced_metier_chain = [party_metier_short_code]
 	RaceSprites.apply(unit, party_race_name)
 
@@ -215,10 +244,166 @@ func ensure_party_initialized() -> void:
 func add_experience(amount: int) -> void:
 	party_current_xp += amount
 
-	while party_current_xp >= party_xp_to_next_level:
+	while party_level < LevelUp.MAX_LEVEL and party_current_xp >= party_xp_to_next_level:
 		party_current_xp -= party_xp_to_next_level
-		party_level += 1
-		party_xp_to_next_level = party_level * 100
+		_gain_level()
+
+# Un niveau de plus : 1D de vie, +1 caractéristique / attaque-parade / métier /
+# destin selon le niveau (voir LevelUp). Les points sont dépensés ensuite par le
+# joueur (increase_stat, spend_combat_point, choose_metier).
+func _gain_level() -> void:
+	party_level += 1
+	party_xp_to_next_level = party_level * 100
+	var notes: Array = ["Niveau %d !" % party_level]
+
+	if character_created:
+		var gain: Dictionary = LevelUp.roll_hp_gain(party_race_name, level_rng)
+		party_base_hp += int(gain["hp"])
+		notes.append("Vie : +%d PV (%s)" % [int(gain["hp"]), gain["text"]])
+		var racial_stat: String = LevelUp.race_stat_at(party_race_name, party_level)
+		if racial_stat != "":
+			party_stats[racial_stat] = int(party_stats.get(racial_stat, 0)) + 1
+			notes.append("Bonus de race : +1 %s" % TowerManager.STAT_LABELS.get(racial_stat, racial_stat))
+		if LevelUp.stat_points_at(party_level) > 0:
+			party_stat_points_free += 1
+			notes.append("+1 point de caractéristique à répartir")
+		if LevelUp.combat_points_at(party_level) > 0:
+			party_combat_points_free += 1
+			notes.append("+1 point d'attaque ou de parade à répartir")
+		if LevelUp.metier_tier_at(party_level) > 0 and not party_metier_chain.is_empty():
+			notes.append("Un nouveau métier peut être choisi")
+		if LevelUp.destin_points_at(party_level) > 0:
+			party_destin_points += 1
+			notes.append("+1 point de destin")
+		var hp_before := party_max_hp
+		recalculate_party_bonuses()
+		party_current_hp = mini(party_max_hp, party_current_hp + (party_max_hp - hp_before))  # La vie gagnée est aussi rendue.
+	level_up_notes.append_array(notes)
+	leveled_up.emit(party_level)
+
+# Renvoie (et vide) les textes des montées de niveau depuis le dernier appel.
+func take_level_up_notes() -> Array:
+	var notes := level_up_notes
+	level_up_notes = []
+	return notes
+
+# Vrai s'il reste quelque chose à choisir (voir level_up_panel.gd).
+func has_level_up_choices() -> bool:
+	return party_stat_points_free > 0 or party_combat_points_free > 0 or pending_metier_tier() > 0
+
+# ----- Caractéristiques (niveaux 2-5-8) -----
+
+# Pourquoi on ne peut PAS augmenter `stat` ("" = on peut) : mêmes limites que
+# la création (maximum de la race, plafond du niveau 13/14/15/16, limite d'un
+# métier déjà choisi).
+func stat_increase_block_reason(stat: String) -> String:
+	if not character_created:
+		return "Aucun personnage"
+	if not TowerManager.STAT_KEYS.has(stat):
+		return "Caractéristique inconnue"
+	if party_stat_points_free <= 0:
+		return "Aucun point à répartir"
+	var value := int(party_stats.get(stat, 0))
+	var race_cap: int = TowerManager.get_race_stat_cap(party_race_name, stat)
+	if race_cap >= 0 and value >= race_cap:
+		return "Maximum imposé par la race : %d" % race_cap
+	if not TowerManager._is_level_cap_exempt(party_race_name, stat):
+		var level_cap: int = TowerManager.get_level_stat_cap(party_level)
+		if value >= level_cap:
+			return "Limite du niveau %d : %d" % [party_level, level_cap]
+	for code in party_metier_chain:
+		var m = MetierDatabase.build(str(code))
+		if m == null:
+			continue
+		for req in m.prereqs:
+			if req.get("stat", "") == stat and req.get("type", "min") == "max" and value + 1 > int(req.get("value", 0)):
+				return "Dépasserait la limite du métier %s" % m.metier_name
+	return ""
+
+func increase_stat(stat: String) -> bool:
+	if stat_increase_block_reason(stat) != "":
+		return false
+	party_stats[stat] = int(party_stats.get(stat, 0)) + 1
+	party_stat_points_free -= 1
+	return true
+
+# ----- Attaque / parade (niveaux 3-6-9) -----
+
+func spend_combat_point(kind: String) -> bool:
+	if not character_created or party_combat_points_free <= 0:
+		return false
+	match kind:
+		"attack":
+			party_attack_bonus += 1
+		"parade":
+			party_parade_bonus += 1
+		_:
+			return false
+	party_combat_points_free -= 1
+	return true
+
+# ----- Métier (niveaux 4-7-10) -----
+
+# Palier de métier (4, 7 ou 10) qu'il reste à choisir, 0 s'il n'y en a pas.
+# Le choix reste ouvert tant qu'il n'est pas fait, même longtemps après le niveau.
+func pending_metier_tier() -> int:
+	if not character_created or party_metier_chain.is_empty():
+		return 0
+	var next_index := party_metier_chain.size()
+	if next_index >= LevelUp.METIER_TIERS.size():
+		return 0
+	var tier := int(LevelUp.METIER_TIERS[next_index])
+	return tier if party_level >= tier else 0
+
+# Évolutions du métier actuel : [{"code","name","available","missing"}]. Celles
+# que la race interdit sont absentes ; celles dont il manque des caractéristiques
+# sont présentes mais indisponibles (available = false, "missing" dit lesquelles).
+func metier_choices() -> Array:
+	var result: Array = []
+	if pending_metier_tier() == 0:
+		return result
+	var ancestors: Array = []
+	for code in party_metier_chain:
+		ancestors.append(MetierDatabase.build(str(code)))
+	var current: String = str(party_metier_chain.back())
+	for code in MetierDatabase.list_all_metier_short_codes():
+		var m = MetierDatabase.build(code)
+		if m == null or not m.parent_codes.has(current):
+			continue
+		if not TowerManager._is_metier_allowed(party_race_name, code):
+			continue
+		var chain: Array = ancestors.duplicate()
+		chain.append(m)
+		if not TowerManager._is_chain_possible(party_race_name, chain):
+			continue
+		var missing: String = TowerManager.get_unmet_prereq_text(party_stats, m.prereqs)
+		result.append({"code": code, "name": m.metier_name, "available": missing == "", "missing": missing})
+	return result
+
+# Choisit le nouveau métier. Renvoie "" si tout va bien, sinon la raison du refus.
+func choose_metier(code: String) -> String:
+	if pending_metier_tier() == 0:
+		return "Aucun métier à choisir pour l'instant"
+	for choice in metier_choices():
+		if choice["code"] != code:
+			continue
+		if not choice["available"]:
+			return "Caractéristiques insuffisantes : %s" % choice["missing"]
+		var m = MetierDatabase.build(code)
+		var extra: Dictionary = TowerManager.METIER_EXTRA_BONUS.get(code, {})
+		var hp_bonus: int = int(m.bonus_vie) + int(extra.get("hp", 0))
+		var ea_bonus: int = int(m.bonus_mana) + int(extra.get("ea", 0))
+		party_metier_chain.append(code)
+		party_metier_short_code = code
+		party_base_hp = maxi(1, party_base_hp + hp_bonus)
+		party_base_ea = maxi(0, party_base_ea + ea_bonus)
+		var hp_before := party_max_hp
+		var ea_before := party_max_ea
+		recalculate_party_bonuses()
+		party_current_hp = clampi(party_current_hp + (party_max_hp - hp_before), 1, party_max_hp)
+		party_current_ea = clampi(party_current_ea + (party_max_ea - ea_before), 0, party_max_ea)
+		return ""
+	return "Ce métier n'est pas proposé"
 
 func add_gold(amount: int) -> void:
 	party_gold += amount
@@ -529,6 +714,12 @@ func to_save_dict(position: Vector2 = Vector2(-1, -1)) -> Dictionary:
 			"name": party_character_name,
 			"race": party_race_name,
 			"metier": party_metier_short_code,
+			"metier_chain": party_metier_chain.duplicate(),
+			"stat_points_free": party_stat_points_free,
+			"combat_points_free": party_combat_points_free,
+			"attack_bonus": party_attack_bonus,
+			"parade_bonus": party_parade_bonus,
+			"destin_points": party_destin_points,
 			"pretre_order": party_pretre_order,
 			"stats": party_stats.duplicate(),
 			"base_hp": party_base_hp,
@@ -565,6 +756,26 @@ func to_save_dict(position: Vector2 = Vector2(-1, -1)) -> Dictionary:
 			"world_id": world_id,
 		},
 	}
+
+# Filière de métiers d'une sauvegarde : codes connus seulement, au plus un par
+# palier atteint (4, 7, 10 selon le niveau) ; à défaut, le métier de base seul
+# (anciennes sauvegardes).
+func _load_metier_chain(raw, base_code: String, level: int) -> Array:
+	var chain: Array = []
+	if raw is Array:
+		for code in raw:
+			if MetierDatabase.build(str(code)) == null:
+				break
+			chain.append(str(code))
+	var max_len := 1
+	for tier in [4, 7, 10]:
+		if level >= tier:
+			max_len += 1
+	if chain.size() > max_len:
+		chain.resize(max_len)
+	if chain.is_empty() and base_code != "":
+		chain = [base_code]
+	return chain
 
 func _restore_equipped(ref, list: Array, builder: Callable):
 	if not (ref is Dictionary) or ref.is_empty():
@@ -652,15 +863,24 @@ func load_save_dict(data: Dictionary) -> String:
 		if restored != null:
 			equipped_accessories.append(restored)
 
+	var party_level_for_load := clampi(int(character.get("level", 1)), 1, LevelUp.MAX_LEVEL)
+
 	# Tout est valide : on applique.
 	party_character_name = str(character.get("name", "Aventurier"))
 	party_race_name = race_name
-	party_metier_short_code = metier_code
+	party_metier_chain = _load_metier_chain(character.get("metier_chain", []), metier_code, party_level_for_load)
+	party_metier_short_code = party_metier_chain.back() if not party_metier_chain.is_empty() else metier_code
+	party_stat_points_free = maxi(0, int(character.get("stat_points_free", 0)))
+	party_combat_points_free = maxi(0, int(character.get("combat_points_free", 0)))
+	party_attack_bonus = maxi(0, int(character.get("attack_bonus", 0)))
+	party_parade_bonus = maxi(0, int(character.get("parade_bonus", 0)))
+	party_destin_points = maxi(0, int(character.get("destin_points", 0)))
+	level_up_notes = []
 	party_pretre_order = str(character.get("pretre_order", party_pretre_order))
 	party_stats = stats
 	party_base_hp = maxi(1, int(character.get("base_hp", 30)))
 	party_base_ea = maxi(0, int(character.get("base_ea", 6)))
-	party_level = clampi(int(character.get("level", 1)), 1, 999)
+	party_level = clampi(int(character.get("level", 1)), 1, LevelUp.MAX_LEVEL)
 	party_current_xp = maxi(0, int(character.get("xp", 0)))
 	party_xp_to_next_level = party_level * 100
 	party_gold = maxi(0, int(character.get("gold", 0)))
