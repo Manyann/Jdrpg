@@ -46,12 +46,85 @@ var shop_stock: Array = []
 
 @export var marker_color: Color = Color(0.8, 0.65, 0.25)
 
+## Planche de PNJ 8 directions (assets/sprites/npcs/<nom>.png, cellules de
+## 128x128 : 8 lignes = directions S, SE, E, NE, N, NO, O, SO ; colonnes 1-4 =
+## repos, 5-8 = parole). Prioritaire sur sprite_template. Le PNJ se tourne vers
+## le joueur (face_toward) et bouge les mains en parlant (set_talking).
+@export var sheet_name: String = ""
+
+## Taille du PNJ en % d'un aventurier humain (sert à l'échelle de sa planche).
+@export var height_percent: float = 100.0
+
+const SHEET_DIR := "res://assets/sprites/npcs/"
+const SHEET_CELL := 128
+const SHEET_CHAR_HEIGHT := 100.0   # hauteur du personnage dans sa cellule (pieds à y = 116)
+const SHEET_FEET_Y := 116.0
+const HUMAN_HEIGHT_PX := 89.0      # hauteur d'un humain à l'écran en exploration
+
 var _sprite: AnimatedSprite2D = null
+var _direction_row: int = 0
+var _talking: bool = false
 
 func _ready() -> void:
-	if sprite_template != "":
+	if sheet_name != "" and ResourceLoader.exists(SHEET_DIR + sheet_name + ".png"):
+		_setup_sheet()
+	elif sprite_template != "":
 		_setup_sprite()
 	queue_redraw()
+
+# Construit les 16 animations de la planche : idle_0..7 et talk_0..7 (une par direction).
+func _setup_sheet() -> void:
+	var texture: Texture2D = load(SHEET_DIR + sheet_name + ".png")
+	var frames := SpriteFrames.new()
+	if frames.has_animation("default"):
+		frames.remove_animation("default")
+	for row in range(8):
+		for kind in ["idle", "talk"]:
+			var anim := "%s_%d" % [kind, row]
+			frames.add_animation(anim)
+			frames.set_animation_loop(anim, true)
+			frames.set_animation_speed(anim, 4.0 if kind == "idle" else 7.0)
+			for i in range(4):
+				var column := i if kind == "idle" else 4 + i
+				var atlas := AtlasTexture.new()
+				atlas.atlas = texture
+				atlas.region = Rect2(column * SHEET_CELL, row * SHEET_CELL, SHEET_CELL, SHEET_CELL)
+				frames.add_frame(anim, atlas)
+	var scale_factor := HUMAN_HEIGHT_PX * height_percent / 100.0 / SHEET_CHAR_HEIGHT
+	_sprite = AnimatedSprite2D.new()
+	_sprite.sprite_frames = frames
+	_sprite.scale = Vector2(scale_factor, scale_factor)
+	_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	# Le centre de la cellule est à 64 ; les pieds à 116 : on remonte pour qu'ils soient sur l'origine du PNJ.
+	_sprite.position = Vector2(0, -(SHEET_FEET_Y - SHEET_CELL / 2.0) * scale_factor)
+	add_child(_sprite)
+	_refresh_animation()
+
+# Ligne de la planche (0 = sud, puis sens horaire : SE, E, NE, N, NO, O, SO)
+# pour regarder dans la direction `direction` (vecteur en pixels, y vers le bas).
+static func direction_row(direction: Vector2) -> int:
+	if direction.length_squared() < 0.0001:
+		return 0
+	var degrees := fposmod(rad_to_deg(atan2(direction.x, direction.y)), 360.0)
+	return int(round(degrees / 45.0)) % 8
+
+func face_toward(target: Vector2) -> void:
+	var row := direction_row(target - position)
+	if row != _direction_row:
+		_direction_row = row
+		_refresh_animation()
+
+func set_talking(talking: bool) -> void:
+	if talking != _talking:
+		_talking = talking
+		_refresh_animation()
+
+func _refresh_animation() -> void:
+	if _sprite == null or _sprite.sprite_frames == null:
+		return
+	var frame := _sprite.frame
+	_sprite.play("%s_%d" % ["talk" if _talking else "idle", _direction_row])
+	_sprite.frame = frame % 4  # Garde la phase : pas de saut visible en changeant de direction.
 
 # Récupère la config sprite de la classe indiquée (voir UnitDatabase)
 # et n'en garde que la pose idle de face (_s), suffisante pour un PNJ

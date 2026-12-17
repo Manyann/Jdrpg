@@ -64,6 +64,9 @@ var avatar: ExplorerAvatar
 var _remote_players: RemotePlayers
 var _mp_panel: MultiplayerPanel
 var _save_panel: SavePanel
+var _overlay: Node2D
+var _ground_node: Node2D
+var _building_sprites: Array = []
 var _level_panel: LevelUpPanel
 var _level_button: Button
 var _save_button: Button
@@ -159,6 +162,7 @@ func _ready() -> void:
 	_setup_npcs()
 	_build_ui()
 	_generate_terrain()
+	_setup_village_art()
 	queue_redraw()
 	WorldSession.send_local_state(WorldManager.current_zone_name, avatar.position)
 	WorldManager.autosave(avatar.position)  # Sauvegarde automatique à chaque arrivée dans une zone.
@@ -177,6 +181,8 @@ func _setup_npcs() -> void:
 		npc.shop_title = npc_data.get("shop_title", npc.shop_title)
 		npc.service = npc_data.get("service", "")
 		npc.workshop = npc_data.get("workshop", "alchimie")
+		npc.sheet_name = npc_data.get("sprite", "")
+		npc.height_percent = float(npc_data.get("height", 100.0))
 		npc.marker_color = npc_data.get("marker_color", npc.marker_color)
 		npc.position = npc_data.get("position", Vector2.ZERO)
 		add_child(npc)
@@ -271,7 +277,7 @@ func _generate_terrain() -> void:
 
 	# Une salle intérieure n'a pas d'herbe : on cache le sol, _draw() peint
 	# un parquet uni à la place.
-	if zone_data.get("interior", false):
+	if zone_data.get("interior", false) or zone_data.get("ground", "") == "village":
 		_terrain_tilemap.visible = false
 		return
 
@@ -666,6 +672,11 @@ func _populate_inventory_tab() -> void:
 		for potion in WorldManager.party_potions:
 			var slot = Button.new()
 			slot.text = potion.get_icon_text()
+			var potion_icon := ItemIcons.for_item(potion)
+			if potion_icon != null:
+				slot.text = ""
+				slot.icon = potion_icon
+				slot.expand_icon = true
 			slot.tooltip_text = potion.get_display_text()
 			slot.custom_minimum_size = Vector2(44, 44)
 			slot.add_theme_font_size_override("font_size", 20)
@@ -680,7 +691,13 @@ func _populate_inventory_tab() -> void:
 			var ingredient_label = Label.new()
 			ingredient_label.text = "%s x%d" % [IngredientCatalog.name_of(id), WorldManager.party_ingredients[id]]
 			ingredient_label.add_theme_font_size_override("font_size", 13)
-			_panel_content_container.add_child(ingredient_label)
+			var ingredient_row := HBoxContainer.new()
+			ingredient_row.add_theme_constant_override("separation", 6)
+			var ingredient_icon := ItemIcons.ingredient(id)
+			if ingredient_icon != null:
+				ingredient_row.add_child(_make_icon_rect(ingredient_icon, 28))
+			ingredient_row.add_child(ingredient_label)
+			_panel_content_container.add_child(ingredient_row)
 
 	if not WorldManager.party_weapons.is_empty():
 		_add_equip_section_label("Armes (clic pour équiper) :")
@@ -877,6 +894,9 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _process(delta: float) -> void:
 	_update_nearby_npc()
+	_update_building_doors()
+	if _overlay != null:
+		_overlay.queue_redraw()
 	_sync_multiplayer(delta)
 
 	if _in_dialogue or _shop_panel.visible or _craft_panel.visible or _quest_panel.visible or _mp_panel.visible or _save_panel.visible or _level_panel.visible:
@@ -1182,9 +1202,15 @@ func _update_nearby_npc() -> void:
 			closest_dist = dist
 
 	_nearby_npc = closest
+	# Les PNJ à planche suivent du regard le joueur qui s'approche.
+	for npc in _npcs:
+		if npc.position.distance_to(avatar.position) <= INTERACT_RADIUS * 2.5:
+			npc.face_toward(avatar.position)
 
 func _start_dialogue(npc: Npc) -> void:
 	_in_dialogue = true
+	npc.face_toward(avatar.position)
+	npc.set_talking(true)
 	_dialogue_npc = npc
 	_dialogue_speaker = npc.npc_name
 	_dialogue_lines = npc.dialogue_lines
@@ -1201,6 +1227,8 @@ func _advance_dialogue() -> void:
 
 func _end_dialogue() -> void:
 	_in_dialogue = false
+	if _dialogue_npc != null:
+		_dialogue_npc.set_talking(false)
 	_dialogue_popup.visible = false
 
 	# Enchaîne sur la boutique / le service de ce PNJ (ex: la marchande dit
@@ -1485,7 +1513,7 @@ func _refresh_craft_panel() -> void:
 # Une ligne de liste : texte à gauche, un ou plusieurs boutons à droite
 # (chaque bouton : {"text", "enabled", "callback", "tooltip"?}). Même style
 # de bande alternée que la boutique.
-func _add_craft_row(index: int, text: String, buttons: Array) -> void:
+func _add_craft_row(index: int, text: String, buttons: Array, icon: Texture2D = null) -> void:
 	var row_panel = PanelContainer.new()
 	var row_style = StyleBoxFlat.new()
 	row_style.bg_color = Color(1, 1, 1, 0.04) if index % 2 == 0 else Color(0, 0, 0, 0)
@@ -1496,6 +1524,9 @@ func _add_craft_row(index: int, text: String, buttons: Array) -> void:
 	var row = HBoxContainer.new()
 	row.add_theme_constant_override("separation", 6)
 	row_panel.add_child(row)
+
+	if icon != null:
+		row.add_child(_make_icon_rect(icon, 40))
 
 	var label = Label.new()
 	label.text = text
@@ -1513,6 +1544,16 @@ func _add_craft_row(index: int, text: String, buttons: Array) -> void:
 		button.pressed.connect(button_data["callback"])
 		row.add_child(button)
 
+# Petite image d'objet pour une ligne de liste.
+func _make_icon_rect(icon: Texture2D, size: int) -> TextureRect:
+	var rect := TextureRect.new()
+	rect.texture = icon
+	rect.custom_minimum_size = Vector2(size, size)
+	rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	rect.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	return rect
+
 func _populate_craft_ingredients() -> void:
 	var items = IngredientCatalog.shop_items()
 	for i in range(items.size()):
@@ -1526,7 +1567,7 @@ func _populate_craft_ingredients() -> void:
 				"enabled": WorldManager.party_gold >= cost,
 				"callback": func(): _buy_ingredient(id, amount),
 			})
-		_add_craft_row(i, "%s  (%s, possédé : %d)" % [item["name"], item["zone"], WorldManager.get_ingredient_count(id)], buttons)
+		_add_craft_row(i, "%s  (%s, possédé : %d)" % [item["name"], item["zone"], WorldManager.get_ingredient_count(id)], buttons, ItemIcons.ingredient(id))
 
 func _buy_ingredient(id: String, amount: int = 1) -> void:
 	var price: int = IngredientCatalog.buy_price(id, amount)
@@ -1561,7 +1602,7 @@ func _populate_craft_sell() -> void:
 				"enabled": IngredientCatalog.sell_price(id, count) > 0,
 				"callback": func(): _sell_ingredient(id, count),
 			},
-		])
+		], ItemIcons.ingredient(id))
 
 func _sell_ingredient(id: String, amount: int) -> void:
 	var count = WorldManager.get_ingredient_count(id)
@@ -1603,7 +1644,7 @@ func _populate_craft_recipes() -> void:
 			"enabled": can_craft,
 			"callback": callback,
 			"tooltip": tooltip,
-		}])
+		}], ItemIcons.for_item(item))
 
 func _craft_entry(entry_id: String) -> void:
 	if WorldManager.craft_item(_craft_workshop, entry_id) == "":
@@ -1818,6 +1859,10 @@ func _refresh_shop_panel() -> void:
 		row.add_theme_constant_override("separation", 10)
 		row_panel.add_child(row)
 
+		var shop_icon := ItemIcons.for_item(resource)
+		if shop_icon != null:
+			row.add_child(_make_icon_rect(shop_icon, 36))
+
 		var label = Label.new()
 		label.text = resource.get_display_text()
 		label.custom_minimum_size = Vector2(330, 0)
@@ -1981,6 +2026,8 @@ func _draw() -> void:
 	draw_rect(Rect2(0, 0, w, h), Color.BLACK, false, 3.0)
 
 	for building in zone_data.get("buildings", []):
+		if _building_has_sprite(building):
+			continue  # Dessiné par son image (voir _setup_village_art).
 		_draw_building(building)
 		if building.has("door_position"):
 			_draw_door({"position": building["door_position"]})
@@ -2006,18 +2053,116 @@ func _draw() -> void:
 	if exits.has("west"):
 		_draw_hex_marker(Vector2(14, h / 2.0), marker_size, marker_color)
 
+
+# Invites [E] (porte, PNJ) : dessinées sur une couche au-dessus des sprites
+# (bâtiments, décor) pour ne jamais être masquées.
+func _draw_overlay() -> void:
 	# Invite d'entrée/sortie au-dessus d'une porte à portée.
 	if not _nearby_door.is_empty() and not _in_dialogue and _nearby_npc == null:
 		var door_font = ThemeDB.fallback_font
 		var door_pos: Vector2 = _nearby_door["position"]
-		draw_string(door_font, door_pos + Vector2(-90, -42), "[E] %s" % _nearby_door["label"], HORIZONTAL_ALIGNMENT_CENTER, 180, 14, Color(1, 1, 0.6))
+		_overlay.draw_string(door_font, door_pos + Vector2(-90, -42), "[E] %s" % _nearby_door["label"], HORIZONTAL_ALIGNMENT_CENTER, 180, 14, Color(1, 1, 0.6))
 
 	# Invite d'interaction au-dessus du PNJ à portée (masquée pendant un
 	# dialogue déjà en cours, pas la peine de la répéter).
 	if _nearby_npc != null and not _in_dialogue:
 		var font = ThemeDB.fallback_font
-		var prompt_pos = _nearby_npc.position + Vector2(-50, -50)
-		draw_string(font, prompt_pos, "[E] Parler", HORIZONTAL_ALIGNMENT_CENTER, 100, 14, Color(1, 1, 0.6))
+		var prompt_pos = _nearby_npc.position + Vector2(-50, -50 - _npc_height(_nearby_npc))
+		_overlay.draw_string(font, prompt_pos, "[E] Parler", HORIZONTAL_ALIGNMENT_CENTER, 100, 14, Color(1, 1, 0.6))
+
+# Hauteur à l'écran d'un PNJ à planche (0 pour un simple marqueur) : sert à placer son invite.
+func _npc_height(npc: Npc) -> float:
+	if npc.sheet_name == "":
+		return 0.0
+	return Npc.HUMAN_HEIGHT_PX * npc.height_percent / 100.0 - 30.0
+
+# ---------- Sol, décor et bâtiments illustrés du village ----------
+
+func _building_has_sprite(building: Dictionary) -> bool:
+	return building.has("sprite") and VillageArt.building_texture(str(building["sprite"]), false) != null
+
+# Pose le sol (herbe + places pavées devant les portes), le décor et les
+# bâtiments illustrés. Trie l'affichage par hauteur (y) pour que le joueur
+# passe derrière ou devant les objets selon sa position.
+func _setup_village_art() -> void:
+	_overlay = Node2D.new()
+	_overlay.name = "Overlay"
+	_overlay.z_index = 100
+	_overlay.draw.connect(_draw_overlay)
+	add_child(_overlay)
+
+	if zone_data.get("interior", false):
+		return
+	if zone_data.get("ground", "") != "village" and zone_data.get("decor", []).is_empty() and not _any_building_sprite():
+		return
+	y_sort_enabled = true
+
+	if zone_data.get("ground", "") == "village":
+		var plazas: Array = []
+		for building in zone_data.get("buildings", []):
+			if building.has("door_position"):
+				plazas.append(building["door_position"] + Vector2(0, 26))
+		_ground_node = VillageArt.build_ground(zone_data.get("width", 800), zone_data.get("height", 600), plazas)
+		add_child(_ground_node)
+		move_child(_ground_node, 0)
+
+	for entry in zone_data.get("decor", []):
+		var decor := VillageArt.make_decor(str(entry["sheet"]), int(entry["index"]), entry["pos"])
+		if decor != null:
+			add_child(decor)
+
+	for building in zone_data.get("buildings", []):
+		if _building_has_sprite(building):
+			_add_building_sprite(building)
+
+func _any_building_sprite() -> bool:
+	for building in zone_data.get("buildings", []):
+		if _building_has_sprite(building):
+			return true
+	return false
+
+# Bâtiment illustré : posé sur le bas de son rectangle (qui reste son
+# empreinte au sol, infranchissable), porte qui s'ouvre quand on s'approche.
+func _add_building_sprite(building: Dictionary) -> void:
+	var rect: Rect2 = building["rect"]
+	var key := str(building["sprite"])
+	var closed := VillageArt.building_texture(key, false)
+	var open := VillageArt.building_texture(key, true)
+	var node := Node2D.new()
+	node.name = "Building_" + key
+	node.position = Vector2(rect.position.x + rect.size.x / 2.0, rect.end.y + 6.0)
+	var sprite := Sprite2D.new()
+	sprite.texture = closed
+	sprite.centered = false
+	var scale_factor: float = rect.size.x * 1.15 / closed.get_width()
+	sprite.scale = Vector2(scale_factor, scale_factor)
+	sprite.offset = Vector2(-closed.get_width() / 2.0, -closed.get_height())
+	sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	node.add_child(sprite)
+	var label := Label.new()
+	label.text = str(building.get("name", ""))
+	label.add_theme_font_size_override("font_size", 14)
+	label.add_theme_color_override("font_color", Color.WHITE)
+	label.add_theme_color_override("font_outline_color", Color.BLACK)
+	label.add_theme_constant_override("outline_size", 4)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.custom_minimum_size = Vector2(rect.size.x, 0)
+	label.position = Vector2(-rect.size.x / 2.0, -closed.get_height() * scale_factor - 20.0)
+	label.z_index = 50
+	node.add_child(label)
+	add_child(node)
+	_building_sprites.append({
+		"sprite": sprite, "closed": closed, "open": open if open != null else closed,
+		"door": building.get("door_position", node.position), "is_open": false,
+	})
+
+# Ouvre la porte d'un bâtiment quand le joueur en est proche (ou lui parle), la referme sinon.
+func _update_building_doors() -> void:
+	for entry in _building_sprites:
+		var near: bool = avatar.position.distance_to(entry["door"]) <= DOOR_RADIUS * 1.8
+		if near != entry["is_open"]:
+			entry["is_open"] = near
+			entry["sprite"].texture = entry["open"] if near else entry["closed"]
 
 # Parquet : fines lignes horizontales sur le sol d'une salle intérieure.
 func _draw_interior_planks(w: float, h: float) -> void:

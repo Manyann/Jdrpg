@@ -77,6 +77,33 @@ const ZONES: Dictionary = {
 	# autre zone porte un bâtiment : Armurerie, Atelier d'alchimie, Caserne.
 	"Village": {
 		"display_name": "Village - Hôtel de ville",
+		"ground": "village",
+		# Décor : sheet + numéro de l'image (assets/village/<sheet>/NNN.png), pos = pied.
+		"decor": [
+			{"sheet": "vegetation", "index": 0, "pos": Vector2(50, 120)},
+			{"sheet": "vegetation", "index": 5, "pos": Vector2(90, 60)},
+			{"sheet": "vegetation", "index": 2, "pos": Vector2(760, 130)},
+			{"sheet": "vegetation", "index": 4, "pos": Vector2(35, 560)},
+			{"sheet": "vegetation", "index": 5, "pos": Vector2(760, 540)},
+			{"sheet": "vegetation", "index": 3, "pos": Vector2(720, 60)},
+			{"sheet": "vegetation", "index": 10, "pos": Vector2(150, 470)},
+			{"sheet": "vegetation", "index": 12, "pos": Vector2(230, 540)},
+			{"sheet": "vegetation", "index": 13, "pos": Vector2(330, 520)},
+			{"sheet": "vegetation", "index": 24, "pos": Vector2(560, 470)},
+			{"sheet": "vegetation", "index": 25, "pos": Vector2(600, 500)},
+			{"sheet": "vegetation", "index": 27, "pos": Vector2(660, 440)},
+			{"sheet": "vegetation", "index": 26, "pos": Vector2(90, 420)},
+			{"sheet": "mobilier", "index": 3, "pos": Vector2(520, 380)},
+			{"sheet": "mobilier", "index": 4, "pos": Vector2(610, 390)},
+			{"sheet": "mobilier", "index": 31, "pos": Vector2(610, 520)},
+			{"sheet": "mobilier", "index": 16, "pos": Vector2(500, 300)},
+			{"sheet": "mobilier", "index": 17, "pos": Vector2(540, 305)},
+			{"sheet": "mobilier", "index": 6, "pos": Vector2(350, 350)},
+			{"sheet": "mobilier", "index": 6, "pos": Vector2(70, 370)},
+			{"sheet": "mobilier", "index": 33, "pos": Vector2(330, 560)},
+			{"sheet": "mobilier", "index": 34, "pos": Vector2(730, 390)},
+			{"sheet": "mobilier", "index": 35, "pos": Vector2(730, 450)},
+		],
 		"width": 800,
 		"height": 600,
 		"background_color": Color(0.35, 0.32, 0.22),
@@ -89,11 +116,12 @@ const ZONES: Dictionary = {
 		"buildings": [
 			{
 				"name": "Hôtel de ville",
-				"rect": Rect2(90, 60, 260, 150),
+				"rect": Rect2(80, 210, 260, 110),
 				"color": Color(0.62, 0.58, 0.5),
 				"roof_color": Color(0.3, 0.38, 0.55),
+				"sprite": "hotel_de_ville",
 				# Pas d'intérieur : on s'adresse à l'intendant devant la porte.
-				"door_position": Vector2(220, 210),
+				"door_position": Vector2(210, 322),
 			},
 			{
 				"name": "Orfèvrerie",
@@ -109,7 +137,9 @@ const ZONES: Dictionary = {
 		"npcs": [
 			{
 				"name": "Intendant",
-				"position": Vector2(220, 255),
+				"position": Vector2(210, 372),
+				"sprite": "npc_intendant",
+				"height": 100,
 				"dialogue": [
 					"Bienvenue à l'hôtel de ville, voyageur.",
 					"La mairie tient l'intendance du village : potions, flèches et autres consommables.",
@@ -123,7 +153,9 @@ const ZONES: Dictionary = {
 			},
 			{
 				"name": "Vieil Homme",
-				"position": Vector2(400, 300),
+				"position": Vector2(440, 380),
+				"sprite": "npc_vieil_homme",
+				"height": 90,
 				"dialogue": [
 					"Bienvenue au village, voyageur.",
 					"L'armurerie (et la forge) est à l'est, l'atelier d'alchimie (et la cabane du trappeur) au nord, la caserne (et l'atelier d'artisan) dans le coin nord-est. L'orfèvrerie est à côté de la mairie. Pour les consommables, vois l'intendant.",
@@ -134,6 +166,28 @@ const ZONES: Dictionary = {
 	},
 	"Village_Armurerie": {
 		"display_name": "Village - Quartier de l'armurerie",
+		"ground": "village",
+		# Décor : sheet + numéro de l'image (assets/village/<sheet>/NNN.png), pos = pied.
+		"decor": [
+			{"sheet": "vegetation", "index": 0, "pos": Vector2(60, 90)},
+			{"sheet": "vegetation", "index": 2, "pos": Vector2(740, 90)},
+			{"sheet": "vegetation", "index": 5, "pos": Vector2(60, 520)},
+			{"sheet": "vegetation", "index": 4, "pos": Vector2(740, 550)},
+			{"sheet": "vegetation", "index": 9, "pos": Vector2(120, 570)},
+			{"sheet": "vegetation", "index": 35, "pos": Vector2(420, 150)},
+			{"sheet": "vegetation", "index": 37, "pos": Vector2(700, 420)},
+			{"sheet": "vegetation", "index": 10, "pos": Vector2(190, 530)},
+			{"sheet": "vegetation", "index": 10, "pos": Vector2(640, 480)},
+			{"sheet": "mobilier", "index": 14, "pos": Vector2(430, 420)},
+			{"sheet": "mobilier", "index": 15, "pos": Vector2(470, 430)},
+			{"sheet": "mobilier", "index": 16, "pos": Vector2(520, 460)},
+			{"sheet": "mobilier", "index": 17, "pos": Vector2(560, 450)},
+			{"sheet": "mobilier", "index": 18, "pos": Vector2(620, 470)},
+			{"sheet": "mobilier", "index": 33, "pos": Vector2(380, 330)},
+			{"sheet": "mobilier", "index": 35, "pos": Vector2(450, 330)},
+			{"sheet": "mobilier", "index": 6, "pos": Vector2(330, 420)},
+			{"sheet": "mobilier", "index": 24, "pos": Vector2(150, 500)},
+		],
 		"width": 800,
 		"height": 600,
 		"background_color": Color(0.35, 0.32, 0.22),
@@ -144,10 +198,11 @@ const ZONES: Dictionary = {
 		"buildings": [
 			{
 				"name": "Armurerie",
-				"rect": Rect2(480, 200, 220, 140),
+				"rect": Rect2(470, 220, 230, 110),
 				"color": Color(0.5, 0.45, 0.42),
 				"roof_color": Color(0.45, 0.2, 0.18),
-				"door_position": Vector2(590, 340),
+				"sprite": "armurerie",
+				"door_position": Vector2(585, 332),
 				"door_label": "Entrer dans l'armurerie",
 				"door_target": "Armurerie",
 				"door_spawn": Vector2(400, 510),
@@ -166,6 +221,32 @@ const ZONES: Dictionary = {
 	},
 	"Village_Atelier": {
 		"display_name": "Village - Quartier de l'alchimie",
+		"ground": "village",
+		# Décor : sheet + numéro de l'image (assets/village/<sheet>/NNN.png), pos = pied.
+		"decor": [
+			{"sheet": "vegetation", "index": 0, "pos": Vector2(50, 110)},
+			{"sheet": "vegetation", "index": 2, "pos": Vector2(60, 540)},
+			{"sheet": "vegetation", "index": 3, "pos": Vector2(740, 70)},
+			{"sheet": "vegetation", "index": 4, "pos": Vector2(740, 560)},
+			{"sheet": "vegetation", "index": 8, "pos": Vector2(420, 90)},
+			{"sheet": "vegetation", "index": 19, "pos": Vector2(170, 440)},
+			{"sheet": "vegetation", "index": 22, "pos": Vector2(250, 470)},
+			{"sheet": "vegetation", "index": 23, "pos": Vector2(340, 450)},
+			{"sheet": "vegetation", "index": 26, "pos": Vector2(420, 440)},
+			{"sheet": "vegetation", "index": 28, "pos": Vector2(480, 480)},
+			{"sheet": "vegetation", "index": 29, "pos": Vector2(560, 480)},
+			{"sheet": "vegetation", "index": 30, "pos": Vector2(620, 520)},
+			{"sheet": "vegetation", "index": 31, "pos": Vector2(690, 510)},
+			{"sheet": "vegetation", "index": 18, "pos": Vector2(60, 420)},
+			{"sheet": "vegetation", "index": 16, "pos": Vector2(130, 500)},
+			{"sheet": "mobilier", "index": 9, "pos": Vector2(300, 360)},
+			{"sheet": "mobilier", "index": 10, "pos": Vector2(380, 360)},
+			{"sheet": "mobilier", "index": 11, "pos": Vector2(430, 320)},
+			{"sheet": "mobilier", "index": 30, "pos": Vector2(420, 180)},
+			{"sheet": "mobilier", "index": 32, "pos": Vector2(330, 560)},
+			{"sheet": "mobilier", "index": 6, "pos": Vector2(360, 180)},
+			{"sheet": "mobilier", "index": 19, "pos": Vector2(520, 230)},
+		],
 		"width": 800,
 		"height": 600,
 		"background_color": Color(0.35, 0.32, 0.22),
@@ -176,10 +257,11 @@ const ZONES: Dictionary = {
 		"buildings": [
 			{
 				"name": "Atelier d'alchimie",
-				"rect": Rect2(120, 160, 220, 140),
+				"rect": Rect2(110, 230, 230, 110),
 				"color": Color(0.45, 0.5, 0.42),
 				"roof_color": Color(0.25, 0.45, 0.35),
-				"door_position": Vector2(230, 300),
+				"sprite": "alchimie",
+				"door_position": Vector2(225, 342),
 				"door_label": "Entrer dans l'atelier",
 				"door_target": "Atelier",
 				"door_spawn": Vector2(400, 510),
@@ -198,6 +280,28 @@ const ZONES: Dictionary = {
 	},
 	"Village_Caserne": {
 		"display_name": "Village - Quartier militaire",
+		"ground": "village",
+		# Décor : sheet + numéro de l'image (assets/village/<sheet>/NNN.png), pos = pied.
+		"decor": [
+			{"sheet": "vegetation", "index": 4, "pos": Vector2(60, 110)},
+			{"sheet": "vegetation", "index": 4, "pos": Vector2(100, 90)},
+			{"sheet": "vegetation", "index": 0, "pos": Vector2(740, 520)},
+			{"sheet": "vegetation", "index": 5, "pos": Vector2(60, 540)},
+			{"sheet": "vegetation", "index": 38, "pos": Vector2(420, 520)},
+			{"sheet": "vegetation", "index": 36, "pos": Vector2(400, 470)},
+			{"sheet": "vegetation", "index": 40, "pos": Vector2(460, 500)},
+			{"sheet": "mobilier", "index": 35, "pos": Vector2(380, 330)},
+			{"sheet": "mobilier", "index": 34, "pos": Vector2(420, 340)},
+			{"sheet": "mobilier", "index": 26, "pos": Vector2(150, 480)},
+			{"sheet": "mobilier", "index": 28, "pos": Vector2(210, 490)},
+			{"sheet": "mobilier", "index": 25, "pos": Vector2(640, 420)},
+			{"sheet": "mobilier", "index": 14, "pos": Vector2(560, 440)},
+			{"sheet": "mobilier", "index": 16, "pos": Vector2(520, 470)},
+			{"sheet": "mobilier", "index": 33, "pos": Vector2(330, 540)},
+			{"sheet": "mobilier", "index": 6, "pos": Vector2(340, 380)},
+			{"sheet": "mobilier", "index": 6, "pos": Vector2(700, 380)},
+			{"sheet": "mobilier", "index": 29, "pos": Vector2(70, 380)},
+		],
 		"width": 800,
 		"height": 600,
 		"background_color": Color(0.35, 0.32, 0.22),
@@ -208,10 +312,11 @@ const ZONES: Dictionary = {
 		"buildings": [
 			{
 				"name": "Caserne",
-				"rect": Rect2(460, 120, 260, 160),
+				"rect": Rect2(440, 190, 260, 110),
 				"color": Color(0.48, 0.48, 0.52),
 				"roof_color": Color(0.55, 0.2, 0.2),
-				"door_position": Vector2(590, 280),
+				"sprite": "caserne",
+				"door_position": Vector2(570, 302),
 				"door_label": "Entrer dans la caserne",
 				"door_target": "Caserne",
 				"door_spawn": Vector2(400, 510),
@@ -244,7 +349,7 @@ const ZONES: Dictionary = {
 		"encounter_chance": 0,
 		"encounter_table": [],
 		"doors": [
-			{"position": Vector2(400, 565), "label": "Sortir", "target": "Village_Armurerie", "spawn": Vector2(590, 402)},
+			{"position": Vector2(400, 565), "label": "Sortir", "target": "Village_Armurerie", "spawn": Vector2(585, 394)},
 		],
 		# Meubles : "props" (rect, color, label, solid=true par défaut).
 		"props": [
@@ -256,6 +361,8 @@ const ZONES: Dictionary = {
 			{
 				"name": "Armurier",
 				"position": Vector2(400, 228),
+				"sprite": "npc_armurier",
+				"height": 105,
 				"dialogue": [
 					"Bienvenue à l'armurerie !",
 					"Armes, armures, accessoires : j'achète comme je vends. Un objet racheté vaut la moitié de son prix.",
@@ -277,7 +384,7 @@ const ZONES: Dictionary = {
 		"encounter_chance": 0,
 		"encounter_table": [],
 		"doors": [
-			{"position": Vector2(400, 565), "label": "Sortir", "target": "Village_Atelier", "spawn": Vector2(230, 362)},
+			{"position": Vector2(400, 565), "label": "Sortir", "target": "Village_Atelier", "spawn": Vector2(225, 404)},
 		],
 		"props": [
 			{"rect": Rect2(100, 60, 170, 44), "color": Color(0.3, 0.22, 0.14), "label": "Étagère de fioles"},
@@ -289,6 +396,8 @@ const ZONES: Dictionary = {
 			{
 				"name": "Alchimiste",
 				"position": Vector2(400, 228),
+				"sprite": "npc_alchimiste",
+				"height": 95,
 				"dialogue": [
 					"Bienvenue dans mon atelier !",
 					"Apporte-moi des herbes et des cristaux, je t'en ferai de bonnes potions. Je vends aussi les ingrédients.",
@@ -320,6 +429,8 @@ const ZONES: Dictionary = {
 			{
 				"name": "Forgeron",
 				"position": Vector2(400, 228),
+				"sprite": "npc_armurier",
+				"height": 105,
 				"dialogue": [
 					"La forge est chaude, approche !",
 					"Apporte-moi du métal : je forge armes et armures de mailles et de plaque. Seuls les forgerons et leurs semblables touchent à l'enclume.",
@@ -433,7 +544,7 @@ const ZONES: Dictionary = {
 		"encounter_chance": 0,
 		"encounter_table": [],
 		"doors": [
-			{"position": Vector2(400, 565), "label": "Sortir", "target": "Village_Caserne", "spawn": Vector2(590, 342)},
+			{"position": Vector2(400, 565), "label": "Sortir", "target": "Village_Caserne", "spawn": Vector2(570, 364)},
 		],
 		"props": [
 			{"rect": Rect2(330, 60, 140, 46), "color": Color(0.45, 0.32, 0.18), "label": "Tableau de quêtes"},
@@ -452,6 +563,8 @@ const ZONES: Dictionary = {
 			{
 				"name": "Sergent",
 				"position": Vector2(560, 300),
+				"sprite": "npc_sergent",
+				"height": 105,
 				"dialogue": [
 					"Au rapport ! Je suis le sergent de la garde du village.",
 					"Les Orcs sont de plus en plus audacieux. Regarde le tableau : on y affiche les missions et leur prime.",
