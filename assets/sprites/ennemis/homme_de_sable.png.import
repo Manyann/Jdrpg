@@ -15,9 +15,9 @@ dest_files=["res://.godot/imported/homme_de_sable.png-06025c20baa757a70cbd7decd1
 
 [params]
 
-compress/mode=0
+compress/mode=1
 compress/high_quality=false
-compress/lossy_quality=0.7
+compress/lossy_quality=0.9
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0
 compress/hdr_compression=1

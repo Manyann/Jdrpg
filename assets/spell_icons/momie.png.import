@@ -15,9 +15,9 @@ dest_files=["res://.godot/imported/momie.png-2e3049d15b5a4de4bb57f5ca2c1bc84f.ct
 
 [params]
 
-compress/mode=0
+compress/mode=1
 compress/high_quality=false
-compress/lossy_quality=0.7
+compress/lossy_quality=0.9
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
